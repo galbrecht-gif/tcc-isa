@@ -139,12 +139,21 @@ exports.solicitarCodigoSenhaAluno = async (req, res) => {
 exports.criarCadastroAluno = async (req, res) => {
   const { nome, email, dataNascimento, turmaId, menor, responsavelNome, responsavelEmail } =
     await validarDadosCadastroAluno(req.body || {});
+  
+  // Validar e garantir que a senha foi recebida
+  const senha = typeof req.body?.senha === 'string' ? req.body.senha : '';
+  
+  if (!senha) {
+    throw new HttpError(400, 'Senha é obrigatória.');
+  }
+  
   try {
-    validarSenha(req.body?.senha);
+    validarSenha(senha);
   } catch (err) {
     throw new HttpError(err.status, err.message);
   }
-  const senhaHash = await hashSenha(req.body.senha);
+  
+  const senhaHash = await hashSenha(senha);
   const id = await db.transaction(async (trx) => {
     if (await trx('usuarios').whereRaw('lower(email) = ?', [email]).first()) {
       throw new HttpError(409, 'Já existe uma conta com este e-mail. Entre pelo login.');

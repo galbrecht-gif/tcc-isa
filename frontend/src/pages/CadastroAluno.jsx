@@ -69,13 +69,38 @@ export default function CadastroAluno() {
     e.preventDefault();
     setErro('');
     setMensagem('');
+    
+    // Validações de senha
+    if (!senha) {
+      setErro('Informe uma senha.');
+      return;
+    }
+    if (!confirmacao) {
+      setErro('Confirme sua senha.');
+      return;
+    }
+    if (senha.length < 8) {
+      setErro('A senha deve ter no mínimo 8 caracteres.');
+      return;
+    }
+    if (senha.length > 128) {
+      setErro('A senha deve ter no máximo 128 caracteres.');
+      return;
+    }
     if (senha !== confirmacao) {
       setErro('As senhas não conferem.');
       return;
     }
+    
     setEnviando(true);
     try {
-      const { data } = await api.post('/auth/senha/aluno/cadastro', { ...dados, senha });
+      // Garantir que a senha é uma string
+      const corpoRegistro = {
+        ...dados,
+        senha: String(senha).trim(),
+      };
+      
+      const { data } = await api.post('/auth/senha/aluno/cadastro', corpoRegistro);
       setMensagem(data.mensagem);
       setConcluido(true);
     } catch (err) {

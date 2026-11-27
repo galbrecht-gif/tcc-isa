@@ -11,6 +11,7 @@ import ResponsavelValidar from './pages/ResponsavelValidar';
 import AlunoSolicitacoes from './pages/AlunoSolicitacoes';
 import AlunoNova from './pages/AlunoNova';
 import ProfessorPainel from './pages/ProfessorPainel';
+import ProfessorSolicitacoes from './pages/ProfessorSolicitacoes';
 import PortariaSaidas from './pages/PortariaSaidas';
 import PortariaEntrada from './pages/PortariaEntrada';
 import PortariaHistorico from './pages/PortariaHistorico';
@@ -46,6 +47,7 @@ export default function App() {
           </Route>
           <Route element={<ProtectedRoute roles={['professor']} />}>
             <Route path="/professor" element={<ProfessorPainel />} />
+            <Route path="/professor/solicitacoes" element={<ProfessorSolicitacoes />} />
           </Route>
           <Route element={<ProtectedRoute roles={['portaria']} />}>
             <Route path="/portaria" element={<PortariaSaidas />} />

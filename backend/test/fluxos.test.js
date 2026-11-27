@@ -68,9 +68,9 @@ test.after(async () => {
   await db.destroy();
 });
 
-test('idade e calculada dinamicamente (Thaina vira maior em 12/11/2026)', () => {
-  assert.strictEqual(calcularIdade('2008-11-12', '2026-11-11'), 17);
-  assert.strictEqual(calcularIdade('2008-11-12', '2026-11-12'), 18);
+test('idade e calculada dinamicamente (Thaina vira maior em 12/11/2027)', () => {
+  assert.strictEqual(calcularIdade('2009-11-12', '2027-11-11'), 17);
+  assert.strictEqual(calcularIdade('2009-11-12', '2027-11-12'), 18);
 });
 
 test('horario local rejeita datas e horarios impossiveis sem normaliza-los', () => {

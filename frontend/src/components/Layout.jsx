@@ -28,7 +28,10 @@ const NAV = {
     { to: '/aluno', label: 'Minhas solicitações', icon: ClipboardList, end: true },
     { to: '/aluno/nova', label: 'Nova saída antecipada', icon: PlusCircle },
   ],
-  professor: [{ to: '/professor', label: 'Painel da turma', icon: LayoutDashboard, end: true }],
+  professor: [
+    { to: '/professor', label: 'Painel da turma', icon: LayoutDashboard, end: true },
+    { to: '/professor/solicitacoes', label: 'Solicitações de saída', icon: ClipboardList },
+  ],
   portaria: [
     { to: '/portaria', label: 'Liberar saídas', icon: DoorOpen, end: true },
     { to: '/portaria/entrada', label: 'Registrar entrada', icon: LogIn },

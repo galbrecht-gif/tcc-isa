@@ -17,6 +17,7 @@ const turmas = wrap(require('../controllers/turmaController'));
 const notificacoes = wrap(require('../controllers/notificacaoController'));
 const logs = wrap(require('../controllers/logController'));
 const publico = wrap(require('../controllers/publicController'));
+const debug = wrap(require('../controllers/debugController'));
 
 const router = express.Router();
 
@@ -119,5 +120,14 @@ router.delete('/usuarios/:id', exigirRole('gestor'), usuarios.remover);
 router.get('/logs', exigirRole('gestor'), logs.listar);
 
 router.post('/demo/reset', exigirRole('gestor'), auth.demoReset);
+
+// 🔧 DEBUG ROUTES - Remover em produção
+// Ativar com DEBUG_SENHA=true em ambiente de produção
+// GET /api/debug/usuario/:email - Buscar usuário específico
+// GET /api/debug/alunos - Listar alunos com info de senha
+if (process.env.DEBUG_SENHA === 'true' || process.env.NODE_ENV !== 'production') {
+  router.get('/debug/usuario/:email', debug.buscarUsuario);
+  router.get('/debug/alunos', debug.listarAlunos);
+}
 
 module.exports = router;

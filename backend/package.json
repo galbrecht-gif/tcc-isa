@@ -11,7 +11,8 @@
     "criar-gestor-inicial": "node scripts/criar-gestor-inicial.js",
     "definir-senha-equipe": "node scripts/definir-senha-equipe.js",
     "setup": "npm run migrate",
-    "test": "node --test test/fluxos.test.js"
+    "test": "node --test test/fluxos.test.js",
+    "test:bug-cadastro": "node --test test/bug-cadastro-login.js"
   },
   "license": "MIT",
   "dependencies": {

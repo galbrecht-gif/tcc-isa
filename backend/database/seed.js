@@ -4,11 +4,11 @@ const knexfile = require('../knexfile');
 const agora = () => new Date().toISOString();
 
 const ALUNOS = [
-  { nome: 'Letícia Marques da Cunha', nasc: '2008-06-06', email: 'leticia.cunha@aluno.senai.br', resp: ['Fatima Marques', 'fatima18marques@gmail.com'] },
-  { nome: 'Isabelly dos Santos Rosa', nasc: '2008-04-16', email: 'isabelly.rosa@aluno.senai.br', resp: ['Paulo de Jesus Rosa', 'pjrosa@gmail.com'] },
-  { nome: 'Thaina Isis Batista Xavier', nasc: '2008-11-12', email: 'thaina.xavier@aluno.senai.br', resp: ['Marisangela Xavier', 'marisangela_batista@hotmail.com'] },
-  { nome: 'Daniella Perez Cunha', nasc: '2008-10-20', email: 'daniella.cunha@aluno.senai.br', resp: ['Sandra Perez Cunha', 'sandraperezcunha@gmail.com'] },
-  { nome: 'Julia Sobrinho Santos', nasc: '2008-03-06', email: 'julia.santos@aluno.senai.br', resp: ['André Luiz Santos', 'andreluiz242@gmail.com'] },
+  { nome: 'Letícia Marques da Cunha', nasc: '2009-06-06', email: 'leticia.cunha@aluno.senai.br', resp: ['Fatima Marques', 'fatima18marques@gmail.com'] },
+  { nome: 'Isabelly dos Santos Rosa', nasc: '2009-04-16', email: 'isabelly.rosa@aluno.senai.br', resp: ['Paulo de Jesus Rosa', 'pjrosa@gmail.com'] },
+  { nome: 'Thaina Isis Batista Xavier', nasc: '2009-11-12', email: 'thaina.xavier@aluno.senai.br', resp: ['Marisangela Xavier', 'marisangela_batista@hotmail.com'] },
+  { nome: 'Daniella Perez Cunha', nasc: '2007-10-20', email: 'daniella.cunha@aluno.senai.br', resp: ['Sandra Perez Cunha', 'sandraperezcunha@gmail.com'] },
+  { nome: 'Julia Sobrinho Santos', nasc: '2009-03-06', email: 'julia.santos@aluno.senai.br', resp: ['André Luiz Santos', 'andreluiz242@gmail.com'] },
 ];
 
 async function seed(db) {
@@ -32,8 +32,10 @@ async function seed(db) {
 
   for (const a of ALUNOS) {
     const alunoId = await novo({ nome: a.nome, email: a.email, role: 'aluno', data_nascimento: a.nasc, turma_id: turmaId });
-    const respId = await novo({ nome: a.resp[0], email: a.resp[1], role: 'responsavel' });
-    await db('aluno_responsavel').insert({ aluno_id: alunoId, responsavel_id: respId });
+    if (a.resp) {
+      const respId = await novo({ nome: a.resp[0], email: a.resp[1], role: 'responsavel' });
+      await db('aluno_responsavel').insert({ aluno_id: alunoId, responsavel_id: respId });
+    }
   }
 }
 
@@ -42,7 +44,7 @@ module.exports = seed;
 if (require.main === module) {
   const db = knex(knexfile);
   seed(db)
-    .then(() => console.log('Seed concluido: 1 gestor, 1 professor, 1 portaria, 5 alunos e 5 responsaveis.'))
+    .then(() => console.log('Seed concluido: 1 gestor, 1 professor, 1 portaria, 6 alunos e 5 responsaveis.'))
     .catch((e) => {
       console.error(e);
       process.exitCode = 1;
