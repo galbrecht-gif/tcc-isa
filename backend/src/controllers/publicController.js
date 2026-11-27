@@ -4,6 +4,7 @@ const notif = require('../services/notificacaoService');
 const HttpError = require('../services/HttpError');
 const env = require('../config/env');
 const { agoraISO } = require('../services/dateService');
+const { atualizarSituacao, notificarLiberacao } = require('../services/saidaWorkflow');
 
 const MSG_INVALIDO = 'Codigo invalido ou expirado.';
 const DECISOES = { AUTORIZO: 'AUTORIZADO', IREI_BUSCAR: 'IRA_BUSCAR', NAO_AUTORIZO: 'NAO_AUTORIZADO' };
@@ -40,18 +41,19 @@ exports.decidir = async (req, res) => {
 
   const agora = agoraISO();
   const recusado = decisao === 'NAO_AUTORIZADO';
-  const ok = await db.transaction(async (trx) => {
-    if (!(await otpService.consumir(otp.id, trx))) return false;
-    const n = await trx('saidas_antecipadas').where({ id, status: 'AGUARDANDO_RESPONSAVEL' }).update({
+  const atualizada = await db.transaction(async (trx) => {
+    const atual = await trx('saidas_antecipadas').where({ id }).forUpdate().first();
+    if (!atual || atual.status !== 'AGUARDANDO_RESPONSAVEL') return null;
+    if (!(await otpService.consumir(otp.id, trx))) return null;
+    const patch = atualizarSituacao(atual, {
       responsavel_status: decisao,
       responsavel_decisao_em: agora,
       observacao_responsavel: observacaoResponsavel,
-      status: recusado ? 'RECUSADO' : 'AGUARDANDO_GESTOR',
-      atualizado_em: agora,
-    });
-    return n === 1;
+    }, agora);
+    await trx('saidas_antecipadas').where({ id }).update(patch);
+    return { ...atual, ...patch };
   });
-  if (!ok) throw new HttpError(400, MSG_INVALIDO);
+  if (!atualizada) throw new HttpError(400, MSG_INVALIDO);
 
   const rotulo = { AUTORIZADO: 'autorizou', IRA_BUSCAR: 'informou que ira buscar', NAO_AUTORIZADO: 'nao autorizou' }[decisao];
   await notif.notificar([s.aluno_id], {
@@ -59,13 +61,14 @@ exports.decidir = async (req, res) => {
     mensagem: `O responsavel ${rotulo} sua saida antecipada.${observacaoResponsavel ? ` Observacao: ${observacaoResponsavel}` : ''}`,
     link: '/aluno',
   });
-  if (!recusado) {
+  if (!recusado && atualizada.gestor_status === 'PENDENTE') {
     await notif.notificar(await notif.idsPorRole('gestor'), {
       titulo: 'Saida antecipada aguardando aprovacao',
       mensagem: `${s.aluno_nome}: responsavel ${rotulo}.${observacaoResponsavel ? ` Observacao: ${observacaoResponsavel}` : ''}`,
       link: '/gestor',
     });
   }
+  await notificarLiberacao(atualizada);
   res.locals.audit = {
     acao: `SAIDA_RESPONSAVEL_${decisao}`,
     usuarioId: null,

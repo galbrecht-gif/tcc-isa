@@ -17,6 +17,7 @@ export default function AlunoNova() {
   const [enviando, setEnviando] = useState(false);
 
   const maior = user.maior_idade;
+  const semDataNascimento = !user.data_nascimento;
 
   const enviar = async (e) => {
     e.preventDefault();
@@ -45,7 +46,9 @@ export default function AlunoNova() {
         <div className="aviso">
           <Info size={18} />
           <span>
-            {maior
+            {semDataNascimento
+              ? 'Seu cadastro ainda não tem data de nascimento. Peça à gestão para completar seus dados antes de solicitar uma saída.'
+              : maior
               ? 'Você é maior de 18 anos: a solicitação segue direto para o gestor, mediante sua assinatura digital.'
               : 'Você é menor de 18 anos: um código de 6 dígitos será enviado ao seu responsável, que deverá autorizar a saída.'}
           </span>
@@ -65,7 +68,7 @@ export default function AlunoNova() {
           </div>
         )}
         <div className="form-acoes">
-          <button className="btn btn-primario" disabled={enviando}>
+          <button className="btn btn-primario" disabled={enviando || semDataNascimento}>
             <Send size={16} /> Enviar solicitação
           </button>
         </div>

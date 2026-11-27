@@ -83,16 +83,17 @@ node scripts/diagnostico-completo.js "email@example.com"
 #### 3. Endpoints de Debug
 📍 **Rota**: `/api/debug/usuario/:email` (development/debug)
 
+Requer sessão autenticada de gestor e não retorna o hash da senha.
+
 **Uso**:
 ```bash
-curl http://localhost:3000/api/debug/usuario/aluno@example.com
+curl -b cookies.txt http://localhost:3000/api/debug/usuario/aluno@example.com
 ```
 
 **Retorna**:
 - ID do usuário
 - Email normalizado
 - Se possui senha_hash
-- Preview do hash
 - Status de ativo/inativo
 
 ---

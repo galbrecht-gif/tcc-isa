@@ -14,10 +14,10 @@ cd backend
 node scripts/diagnostico-senha.js seu-email@example.com
 ```
 
-**Em produção (se tiver acesso ao servidor):**
+**Em produção (com `DEBUG_SENHA=true` e sessão de gestor autenticada):**
 ```bash
-# Via endpoint de debug
-curl https://seu-dominio.com/api/debug/usuario/seu-email@example.com
+# cookies.txt deve conter uma sessão válida de gestor
+curl -b cookies.txt https://seu-dominio.com/api/debug/usuario/seu-email@example.com
 ```
 
 Procure por:
@@ -81,12 +81,12 @@ curl -X POST https://seu-dominio.com/api/auth/senha/login \
 
 ### 4️⃣ Listar todos os alunos com info de senha
 
-**Localmente ou em development:**
+**Localmente ou em development, com sessão de gestor autenticada:**
 ```bash
-curl http://localhost:3000/api/debug/alunos
+curl -b cookies.txt http://localhost:3000/api/debug/alunos
 
-# Em produção (com DEBUG_SENHA=true):
-curl https://seu-dominio.com/api/debug/alunos
+# Em produção (com DEBUG_SENHA=true e sessão de gestor):
+curl -b cookies.txt https://seu-dominio.com/api/debug/alunos
 ```
 
 Deve mostrar algo como:
@@ -98,15 +98,13 @@ Deve mostrar algo como:
       "id": 1,
       "nome": "João Silva",
       "email": "joao@example.com",
-      "tem_senha": "SIM",
-      "hash_preview": "scrypt$abc123..."
+      "tem_senha": "SIM"
     },
     {
       "id": 2,
       "nome": "Maria Santos",
       "email": "maria@example.com", 
-      "tem_senha": "NÃO",
-      "hash_preview": "N/A"
+      "tem_senha": "NÃO"
     }
   ]
 }

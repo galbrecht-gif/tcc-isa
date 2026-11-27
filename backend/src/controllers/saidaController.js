@@ -7,8 +7,7 @@ const mailService = require('../services/mailService');
 const notif = require('../services/notificacaoService');
 const HttpError = require('../services/HttpError');
 const { agoraISO, localParaISO, calcularIdade, formatarSP } = require('../services/dateService');
-
-const ABERTOS = ['AGUARDANDO_RESPONSAVEL', 'AGUARDANDO_GESTOR', 'AGUARDANDO_PORTARIA'];
+const { ABERTOS, atualizarSituacao, notificarLiberacao } = require('../services/saidaWorkflow');
 
 async function enviarOtpAosResponsaveis(saida, aluno, codigo) {
   const responsaveis = await db('aluno_responsavel as ar')
@@ -84,13 +83,11 @@ exports.criar = async (req, res) => {
   const saida = await Saida.buscarBruto(id);
   if (menor) {
     await enviarOtpAosResponsaveis(saida, aluno, codigo);
-  } else {
-    await notif.notificar(await notif.idsPorRole('gestor'), {
-      titulo: 'Nova solicitacao de saida antecipada',
-      mensagem: `${aluno.nome} solicitou saida antecipada.`,
-      link: '/gestor',
-    });
   }
+  const mensagem = `${aluno.nome} solicitou saida antecipada.`;
+  await notif.notificar(await notif.idsPorRole('gestor'), { titulo: 'Nova solicitacao de saida', mensagem, link: '/gestor' });
+  await notif.notificar(await notif.idProfessorDaTurma(aluno.turma_id), { titulo: 'Nova solicitacao de saida', mensagem, link: '/professor/solicitacoes' });
+  await notif.notificar(await notif.idsPorRole('portaria'), { titulo: 'Nova solicitacao de saida', mensagem, link: '/portaria' });
   res.locals.audit = { acao: 'SAIDA_CRIADA', depois: { id, fluxo_menor: menor, motivo: motivoTxt } };
   res.status(201).json(await Saida.buscar(req.user, id));
 };
@@ -109,7 +106,8 @@ exports.cancelar = async (req, res) => {
   const saida = await Saida.buscarBruto(Number(req.params.id));
   if (!saida || saida.aluno_id !== req.user.id) throw new HttpError(404, 'Solicitacao nao encontrada.');
   if (!['AGUARDANDO_RESPONSAVEL', 'AGUARDANDO_GESTOR'].includes(saida.status)) throw new HttpError(409, 'Solicitacao nao pode mais ser cancelada.');
-  await db('saidas_antecipadas').where({ id: saida.id }).update({ status: 'CANCELADO', atualizado_em: agoraISO() });
+  const alterada = await db('saidas_antecipadas').where({ id: saida.id, status: saida.status }).update({ status: 'CANCELADO', atualizado_em: agoraISO() });
+  if (!alterada) throw new HttpError(409, 'Solicitacao nao pode mais ser cancelada.');
   await db('otps_saida').where({ saida_id: saida.id }).update({ usado: true });
   res.locals.audit = { acao: 'SAIDA_CANCELADA', antes: { status: saida.status }, depois: { status: 'CANCELADO' } };
   res.json(await Saida.buscar(req.user, saida.id));
@@ -121,40 +119,30 @@ exports.decisaoGestor = async (req, res) => {
   const just = String(justificativa || '').trim();
   if (decisao === 'RECUSADO' && just.length < 3) throw new HttpError(400, 'Justificativa obrigatoria para recusa.');
 
-  const saida = await Saida.buscarBruto(Number(req.params.id));
-  if (!saida) throw new HttpError(404, 'Solicitacao nao encontrada.');
   const agora = agoraISO();
-  const n = await db('saidas_antecipadas')
-    .where({ id: saida.id, status: 'AGUARDANDO_GESTOR' })
-    .update({
+  const { saida, atualizada } = await db.transaction(async (trx) => {
+    const saida = await trx('saidas_antecipadas').where({ id: Number(req.params.id) }).forUpdate().first();
+    if (!saida) throw new HttpError(404, 'Solicitacao nao encontrada.');
+    if (!ABERTOS.includes(saida.status) || saida.gestor_status !== 'PENDENTE') {
+      throw new HttpError(409, 'A decisao do gestor nao esta pendente.');
+    }
+    const patch = atualizarSituacao(saida, {
       gestor_status: decisao,
       gestor_id: req.user.id,
       gestor_justificativa: just || null,
       gestor_decisao_em: agora,
-      status: decisao === 'APROVADO' ? 'AGUARDANDO_PORTARIA' : 'RECUSADO',
-      atualizado_em: agora,
-    });
-  if (!n) throw new HttpError(409, 'Solicitacao nao esta aguardando o gestor.');
+    }, agora);
+    await trx('saidas_antecipadas').where({ id: saida.id }).update(patch);
+    return { saida, atualizada: { ...saida, ...patch } };
+  });
 
   const aluno = await Usuario.buscarPorId(saida.aluno_id);
-  if (decisao === 'APROVADO') {
-    const prof = await notif.idProfessorDaTurma(aluno.turma_id);
-    await notif.notificar(prof, {
-      titulo: 'Saida antecipada aprovada - ciencia',
-      mensagem: `${aluno.nome} teve a saida antecipada aprovada pela gestao. Confirme a ciencia.`,
-      link: '/professor',
-    });
-    await notif.notificar(await notif.idsPorRole('portaria'), {
-      titulo: 'Saida aguardando liberacao',
-      mensagem: `${aluno.nome} aguarda liberacao na portaria.`,
-      link: '/portaria',
-    });
-  }
   await notif.notificar([aluno.id], {
     titulo: decisao === 'APROVADO' ? 'Saida aprovada pela gestao' : 'Saida recusada pela gestao',
-    mensagem: decisao === 'APROVADO' ? 'Aguarde a liberacao na portaria.' : `Justificativa: ${just}`,
+    mensagem: decisao === 'APROVADO' ? 'Aguarde as demais confirmacoes necessarias.' : `Justificativa: ${just}`,
     link: '/aluno',
   });
+  await notificarLiberacao(atualizada);
   res.locals.audit = { acao: `SAIDA_GESTOR_${decisao}`, antes: { status: saida.status }, depois: { id: saida.id, decisao, justificativa: just } };
   res.json(await Saida.buscar(req.user, saida.id));
 };
@@ -162,21 +150,30 @@ exports.decisaoGestor = async (req, res) => {
 exports.ciente = async (req, res) => {
   const saida = await Saida.buscar(req.user, Number(req.params.id));
   if (!saida) throw new HttpError(404, 'Solicitacao nao encontrada.');
-  if (saida.gestor_status !== 'APROVADO') throw new HttpError(409, 'A ciencia so e possivel apos a aprovacao do gestor.');
-  await db('saidas_antecipadas').where({ id: saida.id }).update({ professor_ciente: true, professor_ciente_em: agoraISO(), atualizado_em: agoraISO() });
+  const agora = agoraISO();
+  const atualizada = await db.transaction(async (trx) => {
+    const atual = await trx('saidas_antecipadas').where({ id: saida.id }).forUpdate().first();
+    if (!atual || !ABERTOS.includes(atual.status) || atual.professor_ciente) throw new HttpError(409, 'A ciencia do professor nao esta pendente.');
+    const patch = atualizarSituacao(atual, { professor_ciente: true, professor_ciente_em: agora }, agora);
+    await trx('saidas_antecipadas').where({ id: saida.id }).update(patch);
+    return { ...atual, ...patch };
+  });
+  await notificarLiberacao(atualizada);
   res.locals.audit = { acao: 'SAIDA_PROFESSOR_CIENTE', depois: { id: saida.id } };
   res.json(await Saida.buscar(req.user, saida.id));
 };
 
 exports.liberar = async (req, res) => {
-  const saida = await Saida.buscarBruto(Number(req.params.id));
-  if (!saida) throw new HttpError(404, 'Solicitacao nao encontrada.');
   const agora = agoraISO();
-  const n = await db('saidas_antecipadas')
-    .where({ id: saida.id, status: 'AGUARDANDO_PORTARIA' })
-    .update({ status: 'LIBERADO', portaria_id: req.user.id, horario_saida_real: agora, atualizado_em: agora });
-  if (!n) throw new HttpError(409, 'Solicitacao nao esta aguardando a portaria.');
-  await notif.notificar([saida.aluno_id], { titulo: 'Saida liberada', mensagem: 'Sua saida foi liberada pela portaria.', link: '/aluno' });
-  res.locals.audit = { acao: 'SAIDA_LIBERADA', antes: { status: saida.status }, depois: { id: saida.id, horario_saida_real: agora } };
+  const { saida, atualizada } = await db.transaction(async (trx) => {
+    const saida = await trx('saidas_antecipadas').where({ id: Number(req.params.id) }).forUpdate().first();
+    if (!saida) throw new HttpError(404, 'Solicitacao nao encontrada.');
+    if (!ABERTOS.includes(saida.status) || saida.portaria_ciente) throw new HttpError(409, 'A ciencia da portaria nao esta pendente.');
+    const patch = atualizarSituacao(saida, { portaria_ciente: true, portaria_ciente_em: agora, portaria_id: req.user.id }, agora);
+    await trx('saidas_antecipadas').where({ id: saida.id }).update(patch);
+    return { saida, atualizada: { ...saida, ...patch } };
+  });
+  await notificarLiberacao(atualizada);
+  res.locals.audit = { acao: 'SAIDA_PORTARIA_CIENTE', antes: { status: saida.status }, depois: { id: saida.id, status: atualizada.status } };
   res.json(await Saida.buscar(req.user, saida.id));
 };

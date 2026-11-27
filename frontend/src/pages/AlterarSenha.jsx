@@ -5,13 +5,14 @@ import api, { mensagemErro } from '../services/api';
 import Marca from '../components/Marca';
 
 export default function AlterarSenha() {
-  const { home, refresh } = useAuth();
+  const { user, home, refresh } = useAuth();
   const navigate = useNavigate();
   const [senhaAtual, setSenhaAtual] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
   const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const primeiroAcessoGoogle = user.pode_definir_senha_sem_atual;
 
   const salvar = async (e) => {
     e.preventDefault();
@@ -38,14 +39,16 @@ export default function AlterarSenha() {
         <div className="publico-marca">
           <Marca subtitulo="Segurança da conta" />
         </div>
-        <h1>Troque sua senha temporária</h1>
+        <h1>{primeiroAcessoGoogle ? 'Defina sua senha' : 'Troque sua senha temporária'}</h1>
         <p className="texto-suave">Para continuar, defina uma senha pessoal com pelo menos 8 caracteres.</p>
         {erro && <div className="alerta-erro" role="alert"><strong>{erro}</strong></div>}
         <form className="form" onSubmit={salvar}>
-          <label>
-            Senha temporária atual
-            <input type="password" autoComplete="current-password" value={senhaAtual} onChange={(e) => setSenhaAtual(e.target.value)} required />
-          </label>
+          {!primeiroAcessoGoogle && (
+            <label>
+              Senha temporária atual
+              <input type="password" autoComplete="current-password" value={senhaAtual} onChange={(e) => setSenhaAtual(e.target.value)} required />
+            </label>
+          )}
           <label>
             Nova senha
             <input type="password" autoComplete="new-password" minLength={8} maxLength={128} value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)} required />

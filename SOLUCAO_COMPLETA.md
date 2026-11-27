@@ -67,6 +67,7 @@ Criei 4 scripts e 2 guias para ajudar a diagnosticar problemas:
 | `DIAGNOSTICO_LOGIN_ALUNO.md` | Checklist rápido |
 
 #### Endpoints de Debug:
+- Exigem sessão de gestor; não retornam hashes de senha.
 - `GET /api/debug/usuario/:email` - Info de um usuário
 - `GET /api/debug/alunos` - Lista todos os alunos
 

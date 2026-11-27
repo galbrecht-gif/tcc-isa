@@ -33,7 +33,7 @@ const NAV = {
     { to: '/professor/solicitacoes', label: 'Solicitações de saída', icon: ClipboardList },
   ],
   portaria: [
-    { to: '/portaria', label: 'Liberar saídas', icon: DoorOpen, end: true },
+    { to: '/portaria', label: 'Solicitações de saída', icon: DoorOpen, end: true },
     { to: '/portaria/entrada', label: 'Registrar entrada', icon: LogIn },
     { to: '/portaria/historico', label: 'Histórico de entradas', icon: History },
   ],

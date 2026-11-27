@@ -36,14 +36,27 @@ function emailPermitidoParaPerfil(email, perfil) {
   return perfisPermitidos(email).includes(perfil);
 }
 
+function emailAcessoDiretoGoogle(email) {
+  return String(email || '').trim().toLowerCase() === 'g.albrecht@aluno.senai.br';
+}
+
+function perfilPermitidoParaLogin(usuario, perfil) {
+  if (!usuario) return false;
+  const perfis = perfisPermitidos(usuario.email);
+  return (['aluno', 'professor', 'gestor', 'portaria'].includes(usuario.role) && perfil === usuario.role) ||
+    (perfis.includes(usuario.role) && perfis.includes(perfil));
+}
+
 function emailAutorizadoParaCadastroEquipe(email) {
   const normalizado = String(email || '').trim().toLowerCase();
   return Object.values(emailsPorPerfil).some((emails) => emails.includes(normalizado));
 }
 
 module.exports = {
+  emailAcessoDiretoGoogle,
   emailAutorizadoParaCadastroEquipe,
   emailPermitidoParaPerfil,
   emailsPorPerfil,
+  perfilPermitidoParaLogin,
   perfisPermitidos,
 };

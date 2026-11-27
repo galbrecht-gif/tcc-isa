@@ -3,7 +3,7 @@ import { Check, X, Hourglass, CheckCircle2, Mail, Clock } from 'lucide-react';
 import api, { mensagemErro } from '../services/api';
 import { useToast } from '../context/ToastContext';
 import useApi from '../components/useApi';
-import SaidasTable from '../components/SaidasTable';
+import SaidasTable, { solicitacaoAberta } from '../components/SaidasTable';
 import StatCards from '../components/StatCards';
 import Modal from '../components/Modal';
 import { ehHoje } from '../utils/format';
@@ -18,7 +18,7 @@ export default function GestorSolicitacoes() {
   const [enviando, setEnviando] = useState(false);
 
   const lista = saidas.data || [];
-  const aguardando = lista.filter((s) => s.status === 'AGUARDANDO_GESTOR').length;
+  const aguardando = lista.filter((s) => solicitacaoAberta(s) && s.gestor_status === 'PENDENTE').length;
   const comResponsavel = lista.filter((s) => s.status === 'AGUARDANDO_RESPONSAVEL').length;
   const liberadasHoje = lista.filter((s) => s.status === 'LIBERADO' && ehHoje(s.horario_saida_real)).length;
   const entradasHoje = (entradas.data || []).filter((e) => ehHoje(e.horario_efetivo)).length;
@@ -36,7 +36,7 @@ export default function GestorSolicitacoes() {
     setEnviando(true);
     try {
       await api.post(`/saidas/${alvo.id}/gestor`, { decisao: recusa ? 'RECUSADO' : 'APROVADO', justificativa });
-      toast.sucesso(recusa ? 'Solicitação recusada.' : 'Solicitação aprovada. Portaria e professor notificados.');
+      toast.sucesso(recusa ? 'Solicitação recusada.' : 'Ciência do gestor registrada.');
       setAlvo(null);
       saidas.recarregar();
     } catch (e) {
@@ -64,13 +64,13 @@ export default function GestorSolicitacoes() {
           saidas={saidas.data || []}
           consolidado
           acoes={(s) =>
-            s.status === 'AGUARDANDO_GESTOR' ? (
+            solicitacaoAberta(s) && s.gestor_status === 'PENDENTE' ? (
               <div className="acoes">
                 <button className="btn btn-primario btn-pequeno" onClick={() => abrir(s, false)}>
-                  <Check size={14} /> Aprovar
+                  <Check size={14} /> Ciente
                 </button>
                 <button className="btn btn-perigo-outline btn-pequeno" onClick={() => abrir(s, true)}>
-                  <X size={14} /> Recusar
+                  <X size={14} /> Negar
                 </button>
               </div>
             ) : s.gestor_justificativa ? (
@@ -82,7 +82,7 @@ export default function GestorSolicitacoes() {
 
       {alvo && (
         <Modal
-          titulo={recusa ? 'Recusar solicitação' : 'Aprovar solicitação'}
+          titulo={recusa ? 'Negar solicitação' : 'Registrar ciência'}
           onClose={() => setAlvo(null)}
           rodape={
             <>
@@ -90,7 +90,7 @@ export default function GestorSolicitacoes() {
                 Cancelar
               </button>
               <button className={`btn ${recusa ? 'btn-perigo' : 'btn-primario'}`} onClick={enviar} disabled={enviando}>
-                {recusa ? 'Recusar' : 'Aprovar'}
+                {recusa ? 'Negar' : 'Ciente'}
               </button>
             </>
           }

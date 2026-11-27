@@ -12,6 +12,8 @@ function publico(u) {
   const out = { ...u, ativo: Boolean(u.ativo) };
   out.deve_trocar_senha = Boolean(u.deve_trocar_senha);
   delete out.senha_hash;
+  delete out.senha_confiavel;
+  delete out.versao_sessao;
   if (u.role === 'aluno' && u.data_nascimento) {
     out.idade = calcularIdade(u.data_nascimento);
     out.maior_idade = out.idade >= 18;
@@ -25,7 +27,7 @@ const buscarPorId = (id, trx = db) => trx('usuarios').where({ id }).first();
 async function listar({ role, busca, ativo, turmaId } = {}) {
   const q = db('usuarios as u')
     .leftJoin('turmas as t', 't.id', 'u.turma_id')
-    .select(COLUNAS.map((c) => `u.${c}`), 't.nome as turma_nome')
+    .select([...COLUNAS.map((c) => `u.${c}`), 't.nome as turma_nome'])
     .orderBy('u.nome');
   if (role) q.where('u.role', role);
   if (turmaId) q.where('u.turma_id', turmaId);
@@ -108,7 +110,8 @@ async function criarEmTransacao(trx, dados) {
     role: dados.role,
     ativo: dados.ativo !== false,
     senha_hash: dados.senhaHash || null,
-    deve_trocar_senha: Boolean(dados.senhaHash) && ['professor', 'gestor', 'portaria'].includes(dados.role),
+    senha_confiavel: Boolean(dados.senhaConfiavel),
+    deve_trocar_senha: Boolean(dados.senhaHash) && (dados.deveTrocarSenha === true || ['professor', 'gestor', 'portaria'].includes(dados.role)),
     data_nascimento: dados.role === 'aluno' ? dados.data_nascimento : null,
     turma_id: dados.role === 'aluno' ? dados.turma_id : null,
     criado_em: agora,
@@ -131,11 +134,18 @@ async function atualizar(id, dados) {
     });
     if (dados.senhaHash) {
       patch.senha_hash = dados.senhaHash;
+      patch.senha_confiavel = true;
       patch.deve_trocar_senha = true;
     }
-    if (dados.role !== atual.role && ['aluno', 'responsavel'].includes(dados.role)) {
+    if (dados.role !== atual.role && ['aluno', 'responsavel'].includes(dados.role) && !dados.senhaHash) {
       patch.senha_hash = null;
+      patch.senha_confiavel = false;
       patch.deve_trocar_senha = false;
+    }
+    const emailAlterado = normalizarEmail(dados.email) !== normalizarEmail(atual.email);
+    if (emailAlterado && !dados.senhaHash) patch.senha_confiavel = false;
+    if (dados.senhaHash || emailAlterado || dados.role !== atual.role || dados.ativo !== Boolean(atual.ativo)) {
+      patch.versao_sessao = trx.raw('?? + 1', ['versao_sessao']);
     }
     patch.data_nascimento = dados.role === 'aluno' ? dados.data_nascimento : null;
     patch.turma_id = dados.role === 'aluno' ? dados.turma_id : null;
@@ -148,9 +158,19 @@ async function atualizar(id, dados) {
 }
 
 const definirSenha = (id, senhaHash) =>
-  db('usuarios').where({ id }).update({ senha_hash: senhaHash, deve_trocar_senha: false, atualizado_em: agoraISO() });
+  db('usuarios').where({ id }).update({
+    senha_hash: senhaHash,
+    senha_confiavel: true,
+    deve_trocar_senha: false,
+    versao_sessao: db.raw('?? + 1', ['versao_sessao']),
+    atualizado_em: agoraISO(),
+  });
 
-const definirAtivo = (id, ativo) => db('usuarios').where({ id }).update({ ativo, atualizado_em: agoraISO() });
+const definirAtivo = (id, ativo) => db('usuarios').where({ id }).update({
+  ativo,
+  versao_sessao: db.raw('?? + 1', ['versao_sessao']),
+  atualizado_em: agoraISO(),
+});
 
 module.exports = {
   ROLES,

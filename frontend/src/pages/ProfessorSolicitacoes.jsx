@@ -2,7 +2,7 @@ import { Hourglass, CheckCircle2, Clock, CheckCircle } from 'lucide-react';
 import api, { mensagemErro } from '../services/api';
 import { useToast } from '../context/ToastContext';
 import useApi from '../components/useApi';
-import SaidasTable from '../components/SaidasTable';
+import SaidasTable, { solicitacaoAberta } from '../components/SaidasTable';
 import StatCards from '../components/StatCards';
 import { ehHoje } from '../utils/format';
 
@@ -12,7 +12,7 @@ export default function ProfessorSolicitacoes() {
   const entradas = useApi('/entradas');
 
   const lista = saidas.data || [];
-  const aguardandoCiencia = lista.filter((s) => s.gestor_status === 'APROVADO' && !s.professor_ciente).length;
+  const aguardandoCiencia = lista.filter((s) => solicitacaoAberta(s) && !s.professor_ciente).length;
   const comCiencia = lista.filter((s) => s.professor_ciente).length;
   const liberadasHoje = lista.filter((s) => s.status === 'LIBERADO' && ehHoje(s.horario_saida_real)).length;
   
@@ -68,7 +68,7 @@ export default function ProfessorSolicitacoes() {
             saidas={lista}
             consolidado
             acoes={(s) =>
-              s.gestor_status === 'APROVADO' && !s.professor_ciente ? (
+              solicitacaoAberta(s) && !s.professor_ciente ? (
                 <button
                   className="btn btn-primario btn-pequeno"
                   onClick={() => marcarCiente(s.id)}

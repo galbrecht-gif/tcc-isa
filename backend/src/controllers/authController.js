@@ -2,13 +2,14 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const db = require('../config/database');
 const env = require('../config/env');
-const { googleEnabled, emailPermitidoParaPerfil, perfisPermitidos } = require('../config/passport');
+const { googleEnabled } = require('../config/passport');
+const { emailAcessoDiretoGoogle, emailPermitidoParaPerfil, perfilPermitidoParaLogin, perfisPermitidos } = require('../config/equipePermitida');
 const Usuario = require('../models/usuarioModel');
 const HttpError = require('../services/HttpError');
 const logService = require('../services/logService');
 const mailService = require('../services/mailService');
 const { hashSenha, verificarSenha, validarSenha } = require('../services/passwordService');
-const { calcularIdade, hojeSP } = require('../services/dateService');
+const { agoraISO, calcularIdade, hojeSP } = require('../services/dateService');
 const { PERFIS, assinarToken, opcoesCookie, COOKIE } = require('../middlewares/auth');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -69,7 +70,13 @@ exports.config = (req, res) => {
 };
 
 exports.me = (req, res) => {
-  res.json({ usuario: Usuario.publico(req.user), home: HOME[req.user.role] });
+  res.json({
+    usuario: {
+      ...Usuario.publico(req.user),
+      pode_definir_senha_sem_atual: req.authOrigem === 'google' && Boolean(req.user.deve_trocar_senha),
+    },
+    home: HOME[req.user.role],
+  });
 };
 
 exports.logout = (req, res) => {
@@ -83,13 +90,9 @@ exports.entrarComSenha = async (req, res) => {
   const usuario = await Usuario.buscarPorEmail(email);
   const senhaValida = await verificarSenha(senha, usuario?.senha_hash);
   const perfil = PERFIS.includes(req.body?.perfil) ? req.body.perfil : usuario?.role;
-  const perfisEquipe = perfisPermitidos(email);
-  const perfilPermitido = usuario?.role === 'aluno'
-    ? perfil === 'aluno' || (perfisEquipe.includes(usuario.role) && perfisEquipe.includes(perfil))
-    : usuario?.role === 'professor'
-      ? perfil === 'professor'
-    : perfisEquipe.includes(usuario?.role) && perfisEquipe.includes(perfil);
-  if (!usuario || !usuario.ativo || !PERFIS.includes(usuario.role) || !usuario.senha_hash || !senhaValida || !perfilPermitido) {
+  const perfilPermitido = perfilPermitidoParaLogin(usuario, perfil);
+  const senhaConfiavel = usuario?.role !== 'aluno' || !perfisPermitidos(email).length || usuario.senha_confiavel;
+  if (!usuario || !usuario.ativo || !PERFIS.includes(usuario.role) || !usuario.senha_hash || !senhaValida || !perfilPermitido || !senhaConfiavel) {
     throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
 
@@ -139,6 +142,9 @@ exports.solicitarCodigoSenhaAluno = async (req, res) => {
 exports.criarCadastroAluno = async (req, res) => {
   const { nome, email, dataNascimento, turmaId, menor, responsavelNome, responsavelEmail } =
     await validarDadosCadastroAluno(req.body || {});
+  if (perfisPermitidos(email).length) {
+    throw new HttpError(403, 'Este e-mail deve usar o login Google ou ser cadastrado pela gestão.');
+  }
   
   // Validar e garantir que a senha foi recebida
   const senha = typeof req.body?.senha === 'string' ? req.body.senha : '';
@@ -181,6 +187,10 @@ exports.dadosCadastroGoogleAluno = (req, res) => {
 exports.confirmarCadastroGoogleAluno = async (req, res) => {
   const cadastroGoogle = lerCadastroGoogle(req);
   const dados = await validarDadosCadastroAluno(req.body || {}, cadastroGoogle.email);
+  const perfil = cadastroGoogle.perfil || 'aluno';
+  if (!perfilPermitidoParaLogin({ email: dados.email, role: 'aluno' }, perfil)) {
+    throw new HttpError(403, 'A conta não está autorizada para o perfil escolhido.');
+  }
   if (await Usuario.buscarPorEmail(dados.email)) {
     res.clearCookie(GOOGLE_CADASTRO_COOKIE, { httpOnly: true, sameSite: 'lax', secure: env.isProduction });
     throw new HttpError(409, 'Já existe uma conta com este e-mail. Entre pelo login.');
@@ -198,7 +208,7 @@ exports.confirmarCadastroGoogleAluno = async (req, res) => {
   );
   const usuario = await Usuario.buscarPorEmail(dados.email);
   res.clearCookie(GOOGLE_CADASTRO_COOKIE, { httpOnly: true, sameSite: 'lax', secure: env.isProduction });
-  res.cookie(COOKIE, assinarToken(usuario), opcoesCookie());
+  res.cookie(COOKIE, assinarToken(usuario, perfil, 'google'), opcoesCookie());
   logService.registrar({ idUsuario: id, acao: 'CADASTRO_ALUNO_GOOGLE', depois: { email: dados.email }, ip: req.ip });
   res.status(201).json({ mensagem: 'Cadastro concluído.' });
 };
@@ -232,7 +242,13 @@ exports.definirSenhaAluno = async (req, res) => {
     if (consumido !== 1) return false;
     const atualizados = await trx('usuarios')
       .where({ id: usuario.id, ativo: true, role: 'aluno' })
-      .update({ senha_hash: senhaHash, deve_trocar_senha: false, atualizado_em: new Date().toISOString() });
+      .update({
+        senha_hash: senhaHash,
+        senha_confiavel: true,
+        deve_trocar_senha: false,
+        versao_sessao: trx.raw('?? + 1', ['versao_sessao']),
+        atualizado_em: new Date().toISOString(),
+      });
     return atualizados === 1;
   });
   if (!sucesso) throw new HttpError(400, 'Código inválido ou expirado.');
@@ -242,7 +258,8 @@ exports.definirSenhaAluno = async (req, res) => {
 
 exports.alterarSenha = async (req, res) => {
   const senhaAtual = typeof req.body?.senhaAtual === 'string' ? req.body.senhaAtual : '';
-  if (!req.user.senha_hash || !(await verificarSenha(senhaAtual, req.user.senha_hash))) {
+  const primeiroAcessoGoogle = req.authOrigem === 'google' && req.user.deve_trocar_senha;
+  if (!primeiroAcessoGoogle && (!req.user.senha_hash || !(await verificarSenha(senhaAtual, req.user.senha_hash)))) {
     throw new HttpError(400, 'Senha atual incorreta.');
   }
   try {
@@ -251,19 +268,43 @@ exports.alterarSenha = async (req, res) => {
     throw new HttpError(err.status, err.message);
   }
   await Usuario.definirSenha(req.user.id, await hashSenha(req.body.novaSenha));
+  const usuario = await Usuario.buscarPorId(req.user.id);
+  res.cookie(COOKIE, assinarToken(usuario, req.user.role, req.authOrigem), opcoesCookie());
   logService.registrar({ idUsuario: req.user.id, acao: 'SENHA_TEMPORARIA_TROCADA', ip: req.ip });
   res.json({ mensagem: 'Senha alterada com sucesso.' });
 };
 
 // O perfil escolhido precisa estar autorizado para o e-mail cadastrado.
-exports.googleCallback = (req, res) => {
+exports.googleCallback = async (req, res) => {
   const perfil = req.cookies.perfil_login;
   res.clearCookie('perfil_login');
   if (!PERFIS.includes(perfil)) return res.redirect(`${env.frontendUrl}/login?erro=perfil_invalido`);
   if (req.user.cadastroGoogleAluno) {
-    if (perfil !== 'aluno') return res.redirect(`${env.frontendUrl}/login?erro=nao_autorizado`);
+    if (emailAcessoDiretoGoogle(req.user.email)) {
+      const email = Usuario.normalizarEmail(req.user.email);
+      const agora = agoraISO();
+      await db('usuarios').insert({
+        nome: req.user.nome || email,
+        email,
+        role: 'aluno',
+        ativo: true,
+        criado_em: agora,
+        atualizado_em: agora,
+      }).onConflict('email').ignore();
+      const usuario = await Usuario.buscarPorEmail(email);
+      if (!usuario || !usuario.ativo || !perfilPermitidoParaLogin(usuario, perfil)) {
+        return res.redirect(`${env.frontendUrl}/login?erro=nao_autorizado`);
+      }
+      res.cookie(COOKIE, assinarToken(usuario, perfil, 'google'), opcoesCookie());
+      logService.registrar({ idUsuario: usuario.id, acao: 'LOGIN_GOOGLE', depois: { email, perfil }, ip: req.ip });
+      return res.redirect(`${env.frontendUrl}/auth/callback`);
+    }
+    if (perfil !== 'aluno' &&
+      !(emailPermitidoParaPerfil(req.user.email, 'aluno') && emailPermitidoParaPerfil(req.user.email, perfil))) {
+      return res.redirect(`${env.frontendUrl}/login?erro=nao_autorizado`);
+    }
     const token = jwt.sign(
-      { tipo: GOOGLE_CADASTRO_TIPO, email: req.user.email, nome: req.user.nome },
+      { tipo: GOOGLE_CADASTRO_TIPO, email: req.user.email, nome: req.user.nome, perfil },
       env.jwtSecret,
       { expiresIn: '15m' }
     );
@@ -275,14 +316,9 @@ exports.googleCallback = (req, res) => {
     });
     return res.redirect(`${env.frontendUrl}/cadastro-aluno?google=1`);
   }
-  const perfisEquipe = perfisPermitidos(req.user.email);
-  const perfilPermitido = req.user.role === 'aluno'
-    ? perfil === 'aluno' || (perfisEquipe.includes(req.user.role) && perfisEquipe.includes(perfil))
-    : req.user.role === 'professor'
-      ? perfil === 'professor'
-    : perfisEquipe.includes(req.user.role) && emailPermitidoParaPerfil(req.user.email, perfil);
+  const perfilPermitido = perfilPermitidoParaLogin(req.user, perfil);
   if (!perfilPermitido) return res.redirect(`${env.frontendUrl}/login?erro=perfil_incorreto`);
-  res.cookie(COOKIE, assinarToken(req.user, perfil), opcoesCookie());
+  res.cookie(COOKIE, assinarToken(req.user, perfil, 'google'), opcoesCookie());
   logService.registrar({ idUsuario: req.user.id, acao: 'LOGIN_GOOGLE', depois: { email: req.user.email, perfil }, ip: req.ip });
   res.redirect(`${env.frontendUrl}/auth/callback`);
 };
@@ -303,7 +339,7 @@ exports.demoReset = async (req, res) => {
   const db = require('../config/database');
   await require('../../database/seed')(db);
   const [gestor] = await Usuario.listar({ role: 'gestor', ativo: 'true' });
-  res.cookie(COOKIE, assinarToken(gestor), opcoesCookie());
+  res.cookie(COOKIE, assinarToken(gestor, undefined, 'demo'), opcoesCookie());
   res.locals.audit = { acao: 'DEMO_RESET', usuarioId: gestor.id, depois: { ok: true } };
   res.json({ usuario: gestor, home: HOME.gestor });
 };
@@ -316,7 +352,8 @@ exports.demoLogin = async (req, res) => {
   const lista = await Usuario.listar({ role, ativo: 'true' });
   const usuario = usuarioId ? lista.find((u) => u.id === Number(usuarioId)) : lista[0];
   if (!usuario) throw new HttpError(404, 'Nenhum usuario ativo para este perfil.');
-  res.cookie(COOKIE, assinarToken(usuario), opcoesCookie());
+  const usuarioCompleto = await Usuario.buscarPorId(usuario.id);
+  res.cookie(COOKIE, assinarToken(usuarioCompleto, undefined, 'demo'), opcoesCookie());
   res.locals.audit = { acao: 'LOGIN_DEMO', usuarioId: usuario.id, depois: { role } };
   res.json({ usuario, home: HOME[usuario.role] });
 };

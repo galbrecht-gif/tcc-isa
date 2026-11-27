@@ -16,6 +16,8 @@ const COLUNAS = [
   's.gestor_decisao_em',
   's.professor_ciente',
   's.professor_ciente_em',
+  's.portaria_ciente',
+  's.portaria_ciente_em',
   's.horario_saida_real',
   's.criado_em',
   's.atualizado_em',
@@ -37,11 +39,12 @@ const normalizar = (r) =>
     ...r,
     fluxo_menor: Boolean(r.fluxo_menor),
     professor_ciente: Boolean(r.professor_ciente),
+    portaria_ciente: Boolean(r.portaria_ciente),
     tem_assinatura: Boolean(r.tem_assinatura),
   };
 
 async function listar(user, { status, turmaId, de, ate } = {}) {
-  const q = aplicarEscopo(base(), user, 's', { portariaStatus: ['AGUARDANDO_PORTARIA', 'LIBERADO'] });
+  const q = aplicarEscopo(base(), user, 's');
   if (status) q.where('s.status', status);
   if (turmaId) q.where('a.turma_id', turmaId);
   if (de) q.where('s.criado_em', '>=', de);
@@ -51,7 +54,7 @@ async function listar(user, { status, turmaId, de, ate } = {}) {
 }
 
 async function buscar(user, id) {
-  const q = aplicarEscopo(base(), user, 's', { portariaStatus: ['AGUARDANDO_PORTARIA', 'LIBERADO'] }).where('s.id', id);
+  const q = aplicarEscopo(base(), user, 's').where('s.id', id);
   return normalizar(await q.first());
 }
 

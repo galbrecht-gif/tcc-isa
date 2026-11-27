@@ -25,7 +25,9 @@ async function definirSenhaEquipe(senhaTemporaria = process.env.EQUIPE_SENHA_TEM
         await trx('usuarios').where({ id: existente.id }).update({
           role,
           senha_hash: senhaHash,
+          senha_confiavel: true,
           deve_trocar_senha: true,
+          versao_sessao: trx.raw('?? + 1', ['versao_sessao']),
           atualizado_em: atualizacao,
         });
         continue;
@@ -38,6 +40,7 @@ async function definirSenhaEquipe(senhaTemporaria = process.env.EQUIPE_SENHA_TEM
         role,
         ativo: true,
         senha_hash: senhaHash,
+        senha_confiavel: true,
         deve_trocar_senha: true,
         criado_em: atualizacao,
         atualizado_em: atualizacao,

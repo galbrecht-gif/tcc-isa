@@ -7,13 +7,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const path = require('path');
-const fs = require('fs');
-const os = require('os');
-
 // Setup do banco de dados de teste
-const dbFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tcc-')), 'test.sqlite');
-process.env.DB_FILENAME = dbFile;
+process.env.DB_FILENAME = ':memory:';
 process.env.DB_CLIENT = 'better-sqlite3';
 process.env.DATABASE_URL = '';
 process.env.SMTP_HOST = '';
@@ -38,10 +33,16 @@ async function req(metodo, url, { cookie, body } = {}) {
   return { status: res.status, json: texto ? JSON.parse(texto) : null, cookie: setCookie ? setCookie.split(';')[0] : null };
 }
 
-test('BUG: Aluno cria conta mas não consegue fazer login', async () => {
-  // Setup
+test.before(async () => {
+  await db.migrate.latest();
   await seed(db);
-  
+});
+
+test.after(async () => {
+  await db.destroy();
+});
+
+test('BUG: Aluno cria conta mas não consegue fazer login', async () => {
   return new Promise((resolve, reject) => {
     server = app.listen(0, async () => {
       try {
@@ -94,7 +95,6 @@ test('BUG: Aluno cria conta mas não consegue fazer login', async () => {
         reject(err);
       } finally {
         server.close();
-        await db.destroy();
       }
     });
   });

@@ -42,7 +42,6 @@ const debug = {
         role: usuario.role,
         ativo: usuario.ativo,
         possui_senha: !!usuario.senha_hash,
-        hash_primeiros_chars: usuario.senha_hash ? usuario.senha_hash.substring(0, 50) + '...' : 'N/A',
         deve_trocar_senha: usuario.deve_trocar_senha,
         criado_em: usuario.criado_em,
         atualizado_em: usuario.atualizado_em,
@@ -64,8 +63,7 @@ const debug = {
         .where({ role: 'aluno', ativo: true })
         .select('id', 'nome', 'email', 'ativo', 'deve_trocar_senha')
         .select(
-          db.raw(`CASE WHEN senha_hash IS NOT NULL THEN 'SIM' ELSE 'NÃO' END as tem_senha`),
-          db.raw(`CASE WHEN senha_hash IS NOT NULL THEN SUBSTRING(senha_hash, 1, 30) || '...' ELSE 'N/A' END as hash_preview`)
+          db.raw(`CASE WHEN senha_hash IS NOT NULL THEN 'SIM' ELSE 'NÃO' END as tem_senha`)
         )
         .limit(50);
 

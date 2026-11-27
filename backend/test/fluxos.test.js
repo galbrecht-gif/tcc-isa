@@ -12,6 +12,8 @@ process.env.DATABASE_URL = '';
 process.env.SMTP_HOST = '';
 process.env.DEMO_MODE = 'true';
 process.env.NODE_ENV = 'test';
+process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
 
 const db = require('../src/config/database');
 const app = require('../src/server');
@@ -22,6 +24,7 @@ const { emailPermitidoParaPerfil, perfisPermitidos } = require('../src/config/eq
 const otpService = require('../src/services/otpService');
 const criarGestorInicial = require('../scripts/criar-gestor-inicial');
 const definirSenhaEquipe = require('../scripts/definir-senha-equipe');
+const redefinirSenhasExistentes = require('../scripts/redefinir-senhas-existentes');
 const dayjs = require('dayjs');
 const utc = require('dayjs/plugin/utc');
 const tz = require('dayjs/plugin/timezone');
@@ -32,10 +35,10 @@ let base;
 let server;
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 
-async function req(metodo, url, { cookie, body } = {}) {
+async function req(metodo, url, { cookie, body, ip } = {}) {
   const res = await fetch(base + url, {
     method: metodo,
-    headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...(ip ? { 'X-Forwarded-For': ip } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const setCookie = res.headers.get('set-cookie');
@@ -139,6 +142,18 @@ test('cadastro de aluno pelo Google confirma o e-mail e exige os dados escolares
   });
   assert.strictEqual(cadastroMenor.status, 400);
   assert.strictEqual(Boolean(await db('usuarios').where({ email: 'google.menor@example.com' }).first()), false);
+
+  const tokenSemPermissao = jwt.sign(
+    { tipo: 'cadastro_google_aluno', email: 'outro@example.com', nome: 'Outro Aluno', perfil: 'gestor' },
+    env.jwtSecret,
+    { expiresIn: '15m' }
+  );
+  const cadastroSemPermissao = await req('POST', '/api/auth/google/cadastro-aluno', {
+    cookie: `cadastro_google=${tokenSemPermissao}`,
+    body: { nome: 'Outro Aluno', dataNascimento: '2000-01-01', turmaId: turmas.json[0].id },
+  });
+  assert.strictEqual(cadastroSemPermissao.status, 403);
+  assert.strictEqual(Boolean(await db('usuarios').where({ email: 'outro@example.com' }).first()), false);
 });
 
 test('codigo OTP tem validade de um minuto', () => {
@@ -152,7 +167,35 @@ test('rotas exigem autenticacao e respeitam perfil', async () => {
   assert.strictEqual((await req('GET', '/api/saidas')).status, 401);
   const aluno = await entrarDemo('aluno');
   assert.strictEqual((await req('GET', '/api/usuarios', { cookie: aluno })).status, 403);
+  assert.strictEqual((await req('GET', '/api/debug/alunos', { cookie: aluno })).status, 403);
+  const gestor = await entrarDemo('gestor');
+  const debug = await req('GET', '/api/debug/alunos', { cookie: gestor });
+  assert.strictEqual(debug.status, 200);
+  assert.ok(debug.json.alunos.every((u) => !('hash_preview' in u) && !('senha_hash' in u)));
   assert.strictEqual((await req('POST', '/api/auth/demo', { body: { role: 'responsavel' } })).status, 400);
+});
+
+test('migracao preserva a ciencia e horario das saidas ja liberadas', async () => {
+  const knex = require('knex')({ client: 'better-sqlite3', connection: { filename: ':memory:' }, useNullAsDefault: true });
+  try {
+    await knex.schema.createTable('saidas_antecipadas', (t) => {
+      t.increments('id');
+      t.string('status');
+      t.string('horario_saida_real');
+    });
+    await knex('saidas_antecipadas').insert([
+      { status: 'LIBERADO', horario_saida_real: '2026-01-01T10:00:00.000Z' },
+      { status: 'AGUARDANDO_PORTARIA', horario_saida_real: null },
+    ]);
+    await require('../database/migrations/20261127110000_ciencia_portaria').up(knex);
+    const registros = await knex('saidas_antecipadas').orderBy('id');
+    assert.strictEqual(Boolean(registros[0].portaria_ciente), true);
+    assert.strictEqual(registros[0].portaria_ciente_em, registros[0].horario_saida_real);
+    assert.strictEqual(Boolean(registros[1].portaria_ciente), false);
+    assert.strictEqual(registros[1].portaria_ciente_em, null);
+  } finally {
+    await knex.destroy();
+  }
 });
 
 test('fluxo saida antecipada - menor de idade (OTP, responsavel, gestor, professor, portaria)', async () => {
@@ -192,6 +235,103 @@ test('fluxo saida antecipada - menor de idade (OTP, responsavel, gestor, profess
   assert.strictEqual(lib.json.status, 'LIBERADO');
   assert.ok(lib.json.horario_saida_real);
   assert.strictEqual(lib.json.responsavel_status, 'IRA_BUSCAR');
+});
+
+test('ciencias em qualquer ordem liberam somente apos as tres confirmacoes', async () => {
+  const gestor = await entrarDemo('gestor');
+  const professor = await entrarDemo('professor');
+  const portaria = await entrarDemo('portaria');
+  const turma = (await req('GET', '/api/public/turmas')).json[0];
+  const outroProfessorId = await require('../src/models/usuarioModel').criar({
+    nome: 'Professor de outra turma',
+    email: 'professor.outro@example.com',
+    role: 'professor',
+  });
+  const outroProfessor = (await req('POST', '/api/auth/demo', {
+    body: { role: 'professor', usuario_id: outroProfessorId },
+  })).cookie;
+  const horario = dayjs().tz('America/Sao_Paulo').add(30, 'minute').format('YYYY-MM-DDTHH:mm');
+  const perfis = {
+    gestor: { cookie: gestor, sufixo: 'gestor', body: { decisao: 'APROVADO' } },
+    professor: { cookie: professor, sufixo: 'ciente' },
+    portaria: { cookie: portaria, sufixo: 'liberar' },
+  };
+  const ordens = [
+    ['portaria', 'professor', 'gestor'],
+    ['professor', 'gestor', 'portaria'],
+    ['gestor', 'portaria', 'professor'],
+  ];
+  for (const [indice, ordem] of ordens.entries()) {
+    const alunoId = await require('../src/models/usuarioModel').criar({
+      nome: `Aluno Ordem ${indice}`,
+      email: `aluno.ordem.${indice}@example.com`,
+      role: 'aluno',
+      data_nascimento: '2000-01-01',
+      turma_id: turma.id,
+    });
+    const login = await req('POST', '/api/auth/demo', { body: { role: 'aluno', usuario_id: alunoId } });
+    const criada = await req('POST', '/api/saidas', {
+      cookie: login.cookie,
+      body: { motivo: 'Solicitacao de teste', horario_previsto: horario, assinatura: PNG },
+    });
+    assert.strictEqual(criada.status, 201);
+    const id = criada.json.id;
+    for (const cookie of [gestor, professor, portaria]) {
+      const lista = await req('GET', '/api/saidas', { cookie });
+      assert.ok(lista.json.some((s) => s.id === id));
+    }
+    assert.ok(!(await req('GET', '/api/saidas', { cookie: outroProfessor })).json.some((s) => s.id === id));
+    assert.strictEqual((await req('POST', `/api/saidas/${id}/ciente`, { cookie: outroProfessor })).status, 404);
+    assert.strictEqual((await req('POST', `/api/saidas/${id}/gestor`, {
+      cookie: professor, body: { decisao: 'RECUSADO', justificativa: 'Nao autorizado' },
+    })).status, 403);
+    for (const [etapa, papel] of ordem.entries()) {
+      const perfil = perfis[papel];
+      const resposta = await req('POST', `/api/saidas/${id}/${perfil.sufixo}`, perfil);
+      assert.strictEqual(resposta.status, 200);
+      assert.strictEqual(resposta.json.status === 'LIBERADO', etapa === 2);
+      assert.strictEqual(Boolean(resposta.json.horario_saida_real), etapa === 2);
+      assert.strictEqual((await req('POST', `/api/saidas/${id}/${perfil.sufixo}`, perfil)).status, 409);
+    }
+  }
+});
+
+test('menor precisa de responsavel mesmo apos as tres ciencias; gestor pode negar antes', async () => {
+  const aluno = await entrarDemo('aluno', 'Thaina');
+  const gestor = await entrarDemo('gestor');
+  const professor = await entrarDemo('professor');
+  const portaria = await entrarDemo('portaria');
+  const horario = dayjs().tz('America/Sao_Paulo').add(30, 'minute').format('YYYY-MM-DDTHH:mm');
+  const criada = await req('POST', '/api/saidas', { cookie: aluno, body: { motivo: 'Consulta medica', horario_previsto: horario } });
+  assert.strictEqual(criada.status, 201);
+  const id = criada.json.id;
+  for (const [cookie, sufixo, body] of [
+    [portaria, 'liberar', undefined],
+    [gestor, 'gestor', { decisao: 'APROVADO' }],
+    [professor, 'ciente', undefined],
+  ]) {
+    const resposta = await req('POST', `/api/saidas/${id}/${sufixo}`, { cookie, body });
+    assert.strictEqual(resposta.status, 200);
+    assert.strictEqual(resposta.json.status, 'AGUARDANDO_RESPONSAVEL');
+    assert.strictEqual(resposta.json.horario_saida_real, null);
+  }
+  const emails = await req('GET', '/api/demo/emails');
+  const email = emails.json.find((m) => m.corpo.includes(`Protocolo: ${id}\n`));
+  const codigo = /Codigo de verificacao: (\d{6})/.exec(email.corpo)[1];
+  const autorizacao = await req('POST', '/api/public/responsavel/decidir', { body: { protocolo: id, codigo, decisao: 'AUTORIZO' } });
+  assert.strictEqual(autorizacao.status, 200);
+  const liberada = await db('saidas_antecipadas').where({ id }).first();
+  assert.strictEqual(liberada.status, 'LIBERADO');
+  assert.ok(liberada.horario_saida_real);
+
+  const negada = await req('POST', '/api/saidas', { cookie: aluno, body: { motivo: 'Outro compromisso', horario_previsto: horario } });
+  assert.strictEqual(negada.status, 201);
+  const recusa = await req('POST', `/api/saidas/${negada.json.id}/gestor`, {
+    cookie: gestor, body: { decisao: 'RECUSADO', justificativa: 'Nao permitido' },
+  });
+  assert.strictEqual(recusa.json.status, 'RECUSADO');
+  assert.strictEqual((await req('POST', `/api/saidas/${negada.json.id}/ciente`, { cookie: professor })).status, 409);
+  assert.strictEqual((await req('POST', `/api/saidas/${negada.json.id}/liberar`, { cookie: portaria })).status, 409);
 });
 
 test('responsavel: observacao de autorizacao fica salva e aparece no fluxo interno', async () => {
@@ -301,6 +441,7 @@ test('gestor: CRUD de usuarios reflete imediatamente e auditoria e gravada', asy
       nome: 'Aluno Teste',
       email: 'Teste@Aluno.com',
       role: 'aluno',
+      senhaTemporaria: 'Temporaria-123',
       data_nascimento: '2010-01-01',
       turma_id: turma.id,
       responsaveis: [
@@ -312,6 +453,7 @@ test('gestor: CRUD de usuarios reflete imediatamente e auditoria e gravada', asy
   });
   assert.strictEqual(novo.status, 201);
   assert.strictEqual(novo.json.email, 'teste@aluno.com');
+  assert.strictEqual(novo.json.turma_nome, turma.nome);
   assert.strictEqual(novo.json.responsaveis.length, 3);
   const excesso = await req('POST', '/api/usuarios', {
     cookie: gestor,
@@ -319,6 +461,7 @@ test('gestor: CRUD de usuarios reflete imediatamente e auditoria e gravada', asy
       nome: 'Aluno Excesso',
       email: 'excesso@aluno.com',
       role: 'aluno',
+      senhaTemporaria: 'Temporaria-123',
       data_nascimento: '2010-01-01',
       turma_id: turma.id,
       responsaveis: [
@@ -406,6 +549,7 @@ test('contas autorizadas para acesso completo podem entrar pelos atalhos de cada
           role: 'aluno',
           ativo: true,
           senha_hash: senhaHash,
+          senha_confiavel: true,
           deve_trocar_senha: false,
         });
       } else {
@@ -415,6 +559,7 @@ test('contas autorizadas para acesso completo podem entrar pelos atalhos de cada
           role: 'aluno',
           ativo: true,
           senhaHash,
+          senhaConfiavel: true,
           data_nascimento: '2000-01-01',
           turma_id: turma.id,
           responsaveis: [],
@@ -445,7 +590,7 @@ test('contas autorizadas para acesso completo podem entrar pelos atalhos de cada
 
       let googleCookie;
       let googleRedirect;
-      require('../src/controllers/authController').googleCallback(
+      await require('../src/controllers/authController').googleCallback(
         { cookies: { perfil_login: perfilAtalho }, user: { id: loginJson.usuario.id, email, role: 'aluno' }, ip: '127.0.0.1' },
         {
           clearCookie: () => {},
@@ -463,6 +608,258 @@ test('contas autorizadas para acesso completo podem entrar pelos atalhos de cada
       const { id, ...dados } = usuario;
       await db('usuarios').where({ id }).update(dados);
     }
+  }
+});
+
+test('primeiro acesso Google autorizado conclui cadastro e abre o perfil escolhido', async () => {
+  const email = 'isabelly.d.rosa@aluno.senai.br';
+  const strategy = require('../src/config/passport').passport._strategy('google');
+  const verificar = (profile) => new Promise((resolve, reject) => {
+    strategy._verify('', '', profile, (err, usuario) => err ? reject(err) : resolve(usuario));
+  });
+  const profile = { displayName: 'Aluno Autorizado', emails: [{ value: email, verified: true }] };
+  assert.strictEqual(await verificar({ ...profile, emails: [{ value: email, verified: false }] }), false);
+  const cadastro = await verificar(profile);
+  assert.strictEqual(cadastro.cadastroGoogleAluno, true);
+
+  const callback = require('../src/controllers/authController').googleCallback;
+  const resposta = async (usuario, perfil) => {
+    let token;
+    let redirect;
+    await callback(
+      { cookies: { perfil_login: perfil }, user: usuario, ip: '127.0.0.1' },
+      {
+        clearCookie: () => {},
+        cookie: (nome, valor) => { if (nome === 'cadastro_google') token = valor; },
+        redirect: (destino) => { redirect = destino; },
+      }
+    );
+    return { token, redirect };
+  };
+  assert.ok((await resposta({ cadastroGoogleAluno: true, email: 'outro@example.com', nome: 'Outro' }, 'gestor')).redirect.endsWith('erro=nao_autorizado'));
+  const inicio = await resposta(cadastro, 'gestor');
+  assert.ok(inicio.redirect.endsWith('/cadastro-aluno?google=1'));
+
+  const turma = (await req('GET', '/api/public/turmas')).json[0];
+  const res = await fetch(base + '/api/auth/google/cadastro-aluno', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: `cadastro_google=${inicio.token}` },
+    body: JSON.stringify({ nome: 'Aluno Autorizado', dataNascimento: '2000-01-01', turmaId: turma.id }),
+  });
+  assert.strictEqual(res.status, 201);
+  const token = res.headers.get('set-cookie').match(/(?:^|,\s*)token=([^;]+)/)[1];
+  const me = await req('GET', '/api/auth/me', { cookie: `token=${token}` });
+  assert.strictEqual(me.json.usuario.role, 'gestor');
+  assert.strictEqual((await req('GET', '/api/usuarios', { cookie: `token=${token}` })).status, 200);
+
+  const usuario = await db('usuarios').where({ email }).first();
+  await db('usuarios').where({ id: usuario.id }).update({ ativo: false });
+  assert.strictEqual(await verificar(profile), false);
+  await db('usuarios').where({ id: usuario.id }).del();
+});
+
+test('conta de acesso direto entra em cada perfil Google sem cadastro de aluno', async () => {
+  const email = 'g.albrecht@aluno.senai.br';
+  const strategy = require('../src/config/passport').passport._strategy('google');
+  const verificar = (profile) => new Promise((resolve, reject) => {
+    strategy._verify('', '', profile, (err, usuario) => err ? reject(err) : resolve(usuario));
+  });
+  const profile = { displayName: 'Conta Autorizada', emails: [{ value: email, verified: true }] };
+  const callback = require('../src/controllers/authController').googleCallback;
+  try {
+    for (const perfil of ['gestor', 'professor', 'portaria', 'aluno']) {
+      const usuario = await verificar(profile);
+      let token;
+      let destino;
+      await callback(
+        { cookies: { perfil_login: perfil }, user: usuario, ip: '127.0.0.1' },
+        {
+          clearCookie: () => {},
+          cookie: (nome, valor) => { if (nome === 'token') token = valor; },
+          redirect: (valor) => { destino = valor; },
+        }
+      );
+      assert.ok(destino.endsWith('/auth/callback'));
+      const me = await req('GET', '/api/auth/me', { cookie: `token=${token}` });
+      assert.strictEqual(me.status, 200);
+      assert.strictEqual(me.json.usuario.role, perfil);
+      assert.strictEqual(me.json.home, `/${perfil}`);
+    }
+    assert.strictEqual((await db('usuarios').where({ email })).length, 1);
+    assert.strictEqual(await verificar({ ...profile, emails: [{ value: email }] }), false);
+    await db('usuarios').where({ email }).update({ ativo: false });
+    assert.strictEqual(await verificar(profile), false);
+  } finally {
+    await db('usuarios').where({ email }).del();
+  }
+});
+
+test('conta de acesso completo cadastrada como professor pode escolher outros perfis', async () => {
+  const email = 'g.albrecht@aluno.senai.br';
+  const senha = 'Acesso-Completo-123';
+  const senhaHash = await require('../src/services/passwordService').hashSenha(senha);
+  const id = await require('../src/models/usuarioModel').criar({ nome: 'Professor Autorizado', email, role: 'professor', senhaHash });
+  await db('usuarios').where({ id }).update({ deve_trocar_senha: false });
+  try {
+    for (const perfil of ['aluno', 'professor', 'gestor', 'portaria']) {
+      const login = await req('POST', '/api/auth/senha/login', { body: { email, senha, perfil } });
+      assert.strictEqual(login.status, 200);
+      assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).json.usuario.role, perfil);
+      let destino;
+      await require('../src/controllers/authController').googleCallback(
+        { cookies: { perfil_login: perfil }, user: { id, email, role: 'professor' }, ip: '127.0.0.1' },
+        { clearCookie: () => {}, cookie: () => {}, redirect: (valor) => { destino = valor; } }
+      );
+      assert.ok(destino.endsWith('/auth/callback'));
+    }
+  } finally {
+    await db('usuarios').where({ id }).del();
+  }
+});
+
+test('cadastro publico e sessoes antigas nao permitem assumir contas privilegiadas', async () => {
+  const turma = (await req('GET', '/api/public/turmas')).json[0];
+  const senha = 'Senha-Falsa-123';
+  for (const email of ['g.albrecht@aluno.senai.br', 'isabelly.d.rosa@aluno.senai.br', 'lmenezes@sp.senai.br']) {
+    const cadastro = await req('POST', '/api/auth/senha/aluno/cadastro', {
+      ip: '192.0.2.10',
+      body: { nome: 'Conta Teste', email, senha, dataNascimento: '2000-01-01', turmaId: turma.id },
+    });
+    assert.strictEqual(cadastro.status, 403);
+  }
+
+  const email = 'g.albrecht@aluno.senai.br';
+  const senhaHash = await require('../src/services/passwordService').hashSenha(senha);
+  const id = await require('../src/models/usuarioModel').criar({
+    nome: 'Conta Anterior', email, role: 'aluno', senhaHash, data_nascimento: '2000-01-01', turma_id: turma.id,
+  });
+  const mailService = require('../src/services/mailService');
+  const enviarOriginal = mailService.enviar;
+  try {
+    const login = await req('POST', '/api/auth/senha/login', { ip: '192.0.2.10', body: { email, senha, perfil: 'gestor' } });
+    assert.strictEqual(login.status, 401);
+    const antigo = jwt.sign({ sub: id, perfil: 'gestor' }, env.jwtSecret, { expiresIn: '8h' });
+    assert.strictEqual((await req('GET', '/api/usuarios', { cookie: `token=${antigo}` })).status, 401);
+    const novo = require('../src/middlewares/auth').assinarToken({ id }, 'gestor');
+    assert.strictEqual((await req('GET', '/api/usuarios', { cookie: `token=${novo}` })).status, 401);
+
+    const strategy = require('../src/config/passport').passport._strategy('google');
+    const verificar = (verified) => new Promise((resolve, reject) => {
+      strategy._verify('', '', { emails: [{ value: email, verified }] }, (err, usuario) => err ? reject(err) : resolve(usuario));
+    });
+    assert.strictEqual(await verificar(false), false);
+    const usuarioGoogle = await verificar(true);
+    let tokenGoogle;
+    await require('../src/controllers/authController').googleCallback(
+      { cookies: { perfil_login: 'gestor' }, user: usuarioGoogle, ip: '127.0.0.1' },
+      { clearCookie: () => {}, cookie: (nome, valor) => { if (nome === 'token') tokenGoogle = valor; }, redirect: () => {} }
+    );
+    assert.strictEqual((await req('GET', '/api/usuarios', { cookie: `token=${tokenGoogle}` })).status, 200);
+
+    let codigo;
+    mailService.enviar = async (dados) => { codigo = /Seu código é: (\d{6})/.exec(dados.corpo)[1]; };
+    assert.strictEqual((await req('POST', '/api/auth/senha/aluno/codigo', { ip: '192.0.2.10', body: { email } })).status, 200);
+    assert.strictEqual((await req('POST', '/api/auth/senha/aluno/definir', {
+      ip: '192.0.2.10', body: { email, codigo, senha: 'Nova-Senha-456' },
+    })).status, 200);
+    assert.strictEqual((await req('GET', '/api/usuarios', { cookie: `token=${tokenGoogle}` })).status, 401);
+    assert.strictEqual((await req('POST', '/api/auth/senha/login', {
+      ip: '192.0.2.10', body: { email, senha: 'Nova-Senha-456', perfil: 'gestor' },
+    })).status, 200);
+    assert.strictEqual((await req('POST', '/api/auth/senha/login', { ip: '192.0.2.10', body: { email, senha } })).status, 401);
+  } finally {
+    mailService.enviar = enviarOriginal;
+    await db('usuarios').where({ id }).del();
+  }
+});
+
+test('gestor cria usuarios dos quatro perfis com senha temporaria individual', async () => {
+  const gestor = await entrarDemo('gestor');
+  const turma = (await req('GET', '/api/public/turmas')).json[0];
+  const criados = [];
+  try {
+    for (const role of ['aluno', 'professor', 'gestor', 'portaria']) {
+      const email = `novo.${role}@example.com`;
+      const senha = `Temporaria-${role}-123`;
+      const dadosAluno = role === 'aluno' ? { data_nascimento: '2000-01-01', turma_id: turma.id, responsaveis: [] } : {};
+      const criado = await req('POST', '/api/usuarios', {
+        cookie: gestor,
+        body: { nome: `Conta ${role}`, email, role, senhaTemporaria: senha, ...dadosAluno },
+      });
+      assert.strictEqual(criado.status, 201);
+      criados.push(criado.json.id);
+      assert.strictEqual(criado.json.deve_trocar_senha, true);
+      assert.strictEqual(criado.json.senha_hash, undefined);
+      const login = await req('POST', '/api/auth/senha/login', { ip: '192.0.2.11', body: { email, senha } });
+      assert.strictEqual(login.status, 200);
+      assert.strictEqual(login.json.usuario.role, role);
+      assert.strictEqual((await req('GET', '/api/saidas', { cookie: login.cookie })).status, 403);
+      const troca = await req('POST', '/api/auth/senha/alterar', {
+        cookie: login.cookie, body: { senhaAtual: senha, novaSenha: `Pessoal-${role}-456` },
+      });
+      assert.strictEqual(troca.status, 200);
+      assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).status, 401);
+      assert.strictEqual((await req('GET', '/api/saidas', { cookie: troca.cookie })).status, 200);
+      if (role === 'professor') {
+        const atualizacao = { nome: 'Conta professor', email: 'alterado.professor@example.com', role, turma_ids: [] };
+        assert.strictEqual((await req('PUT', `/api/usuarios/${criado.json.id}`, { cookie: gestor, body: atualizacao })).status, 400);
+        assert.strictEqual((await req('PUT', `/api/usuarios/${criado.json.id}`, {
+          cookie: gestor, body: { ...atualizacao, senhaTemporaria: 'Nova-Temporaria-123' },
+        })).status, 200);
+        assert.strictEqual((await req('GET', '/api/auth/me', { cookie: troca.cookie })).status, 401);
+        const relogin = await req('POST', '/api/auth/senha/login', {
+          ip: '192.0.2.11', body: { email: atualizacao.email, senha: 'Nova-Temporaria-123' },
+        });
+        assert.strictEqual(relogin.status, 200);
+        assert.strictEqual(relogin.json.usuario.deve_trocar_senha, true);
+      }
+    }
+  } finally {
+    if (criados.length) await db('usuarios').whereIn('id', criados).del();
+  }
+});
+
+test('primeiro acesso pelo Google permite definir senha sem conhecer a temporaria', async () => {
+  const gestor = await entrarDemo('gestor');
+  const email = `google.primeiro.${Date.now()}@example.com`;
+  const criado = await req('POST', '/api/usuarios', {
+    cookie: gestor,
+    body: { nome: 'Professor Google', email, role: 'professor', senhaTemporaria: 'Temporaria-123', turma_ids: [] },
+  });
+  assert.strictEqual(criado.status, 201);
+  try {
+    const usuario = await db('usuarios').where({ id: criado.json.id }).first();
+    const { assinarToken } = require('../src/middlewares/auth');
+    const cookieGoogle = `token=${assinarToken(usuario, 'professor', 'google')}`;
+    const loginSenha = await req('POST', '/api/auth/senha/login', {
+      body: { email, senha: 'Temporaria-123' },
+    });
+    assert.strictEqual(loginSenha.status, 200);
+    assert.strictEqual((await req('GET', '/api/auth/me', { cookie: cookieGoogle })).json.usuario.pode_definir_senha_sem_atual, true);
+    assert.strictEqual((await req('GET', '/api/auth/me', { cookie: loginSenha.cookie })).json.usuario.pode_definir_senha_sem_atual, false);
+    assert.strictEqual((await req('GET', '/api/turmas', { cookie: cookieGoogle })).status, 403);
+    assert.strictEqual((await req('POST', '/api/auth/senha/alterar', {
+      cookie: loginSenha.cookie, body: { novaSenha: 'Pessoal-456' },
+    })).status, 400);
+    assert.strictEqual((await req('POST', '/api/auth/senha/alterar', {
+      cookie: cookieGoogle, body: { novaSenha: 'curta' },
+    })).status, 400);
+    const troca = await req('POST', '/api/auth/senha/alterar', {
+      cookie: cookieGoogle, body: { novaSenha: 'Pessoal-456' },
+    });
+    assert.strictEqual(troca.status, 200);
+    assert.strictEqual((await req('GET', '/api/auth/me', { cookie: cookieGoogle })).status, 401);
+    const me = await req('GET', '/api/auth/me', { cookie: troca.cookie });
+    assert.strictEqual(me.json.usuario.deve_trocar_senha, false);
+    assert.strictEqual(me.json.usuario.pode_definir_senha_sem_atual, false);
+    assert.strictEqual((await req('POST', '/api/auth/senha/alterar', {
+      cookie: troca.cookie, body: { novaSenha: 'Outra-Pessoal-789' },
+    })).status, 400);
+    assert.strictEqual((await req('POST', '/api/auth/senha/login', {
+      body: { email, senha: 'Pessoal-456' },
+    })).status, 200);
+  } finally {
+    await db('usuarios').where({ id: criado.json.id }).del();
   }
 });
 
@@ -489,7 +886,8 @@ test('equipe: senha temporaria obriga a troca antes de acessar o sistema', async
     body: { senhaAtual: senhaTemporaria, novaSenha: 'Pessoal-456' },
   });
   assert.strictEqual(troca.status, 200);
-  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).json.usuario.deve_trocar_senha, false);
+  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).status, 401);
+  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: troca.cookie })).json.usuario.deve_trocar_senha, false);
   assert.strictEqual((await req('POST', '/api/auth/senha/login', { body: { email, senha: senhaTemporaria } })).status, 401);
   assert.strictEqual((await req('POST', '/api/auth/senha/login', { body: { email, senha: 'Pessoal-456' } })).status, 200);
 
@@ -520,7 +918,8 @@ test('gestor pode cadastrar professor com novo e-mail e primeiro login exige sen
     body: { senhaAtual: senhaTemporaria, novaSenha: 'Professor-Pessoal-456' },
   });
   assert.strictEqual(troca.status, 200);
-  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).json.usuario.deve_trocar_senha, false);
+  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: login.cookie })).status, 401);
+  assert.strictEqual((await req('GET', '/api/auth/me', { cookie: troca.cookie })).json.usuario.deve_trocar_senha, false);
   assert.strictEqual((await req('POST', '/api/auth/senha/login', {
     body: { email, senha: 'Professor-Pessoal-456' },
   })).json.usuario.role, 'professor');
@@ -739,6 +1138,7 @@ test('senha temporaria padrao atualiza somente contas de equipe autorizadas e ex
     const login = await req('POST', '/api/auth/senha/login', {
       body: { email: gestor.email, senha: 'Senai@123' },
     });
+
     assert.strictEqual(login.status, 200);
     assert.strictEqual(login.json.usuario.deve_trocar_senha, true);
     assert.strictEqual((await req('GET', '/api/turmas', { cookie: login.cookie })).status, 403);
@@ -757,5 +1157,48 @@ test('senha temporaria padrao atualiza somente contas de equipe autorizadas e ex
 
   } finally {
     await db('usuarios').where({ id: idNaoAutorizado }).del();
+  }
+});
+
+test('redefinicao em massa altera contas existentes, invalida sessoes e preserva responsaveis', async () => {
+  const { assinarToken } = require('../src/middlewares/auth');
+  const { verificarSenha } = require('../src/services/passwordService');
+  const agora = new Date().toISOString();
+  const ids = [];
+  try {
+    for (const role of ['aluno', 'professor', 'gestor', 'portaria', 'responsavel']) {
+      const [row] = await db('usuarios').insert({
+        nome: `Conta teste ${role}`,
+        email: `redefinicao.${role}@example.com`,
+        role,
+        ativo: role !== 'portaria',
+        criado_em: agora,
+        atualizado_em: agora,
+      }).returning('id');
+      ids.push(typeof row === 'object' ? row.id : row);
+    }
+    const aluno = await db('usuarios').where({ id: ids[0] }).first();
+    const cookieAntigo = `token=${assinarToken(aluno)}`;
+    await assert.rejects(redefinirSenhasExistentes('curta'));
+    assert.strictEqual((await db('usuarios').where({ id: aluno.id }).first()).senha_hash, null);
+    assert.ok(await redefinirSenhasExistentes('Teste-Temporaria-987') >= 4);
+    const contas = await db('usuarios').whereIn('id', ids).orderBy('id');
+    for (const conta of contas.filter((u) => u.role !== 'responsavel')) {
+      assert.strictEqual(Boolean(conta.deve_trocar_senha), true);
+      assert.strictEqual(conta.versao_sessao, 1);
+      assert.strictEqual(await verificarSenha('Teste-Temporaria-987', conta.senha_hash), true);
+    }
+    assert.strictEqual(new Set(contas.filter((u) => u.role !== 'responsavel').map((u) => u.senha_hash)).size, 4);
+    const responsavel = contas.find((u) => u.role === 'responsavel');
+    assert.strictEqual(responsavel.senha_hash, null);
+    assert.strictEqual(responsavel.versao_sessao, 0);
+    assert.strictEqual((await req('GET', '/api/auth/me', { cookie: cookieAntigo })).status, 401);
+    const login = await req('POST', '/api/auth/senha/login', {
+      body: { email: aluno.email, senha: 'Teste-Temporaria-987' },
+    });
+    assert.strictEqual(login.status, 200);
+    assert.strictEqual(login.json.usuario.deve_trocar_senha, true);
+  } finally {
+    await db('usuarios').whereIn('id', ids).del();
   }
 });

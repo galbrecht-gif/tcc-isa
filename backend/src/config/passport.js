@@ -24,7 +24,7 @@ if (googleEnabled) {
           let emailParaCadastro;
           let contaEncontrada = false;
           // Alunos existentes usam contas vinculadas; novos cadastros exigem um e-mail Google verificado.
-          for (const e of (profile.emails || []).filter((x) => x.verified !== false)) {
+          for (const e of (profile.emails || []).filter((x) => x.verified === true)) {
             const usuario = await Usuario.buscarPorEmail(e.value);
             if (!usuario) {
               if (!emailParaCadastro && e.verified === true) emailParaCadastro = e.value;
@@ -33,9 +33,7 @@ if (googleEnabled) {
             contaEncontrada = true;
             if (!usuario.ativo) continue;
             if (
-              usuario.role === 'aluno' ||
-              usuario.role === 'professor' ||
-              emailPermitidoParaPerfil(e.value, usuario.role)
+              ['aluno', 'professor', 'gestor', 'portaria'].includes(usuario.role)
             ) {
               return done(null, usuario);
             }

@@ -2,7 +2,7 @@ import { Check, Hourglass, ClipboardCheck, Clock } from 'lucide-react';
 import api, { mensagemErro } from '../services/api';
 import { useToast } from '../context/ToastContext';
 import useApi from '../components/useApi';
-import SaidasTable from '../components/SaidasTable';
+import SaidasTable, { solicitacaoAberta } from '../components/SaidasTable';
 import EntradasTable from '../components/EntradasTable';
 import StatCards from '../components/StatCards';
 import TurmaAlunos from '../components/TurmaAlunos';
@@ -13,7 +13,7 @@ export default function ProfessorPainel() {
   const entradas = useApi('/entradas');
   const turmas = useApi('/turmas');
 
-  const saidasPendentes = (saidas.data || []).filter((s) => s.gestor_status === 'APROVADO' && !s.professor_ciente).length;
+  const saidasPendentes = (saidas.data || []).filter((s) => solicitacaoAberta(s) && !s.professor_ciente).length;
   const entradasPendentes = (entradas.data || []).filter((e) => !e.professor_ciente).length;
   const cientes = [...(saidas.data || []), ...(entradas.data || [])].filter((r) => r.professor_ciente).length;
   const ciente = async (tipo, id, recarregar) => {
@@ -60,7 +60,7 @@ export default function ProfessorPainel() {
           saidas={saidas.data || []}
           consolidado
           acoes={(s) =>
-            s.gestor_status === 'APROVADO' && !s.professor_ciente ? (
+            solicitacaoAberta(s) && !s.professor_ciente ? (
               <button className="btn btn-primario btn-pequeno" onClick={() => ciente('saidas', s.id, saidas.recarregar)}>
                 <Check size={14} /> Ciente
               </button>

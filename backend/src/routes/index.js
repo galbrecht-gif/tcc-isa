@@ -126,8 +126,8 @@ router.post('/demo/reset', exigirRole('gestor'), auth.demoReset);
 // GET /api/debug/usuario/:email - Buscar usuário específico
 // GET /api/debug/alunos - Listar alunos com info de senha
 if (process.env.DEBUG_SENHA === 'true' || process.env.NODE_ENV !== 'production') {
-  router.get('/debug/usuario/:email', debug.buscarUsuario);
-  router.get('/debug/alunos', debug.listarAlunos);
+  router.get('/debug/usuario/:email', exigirRole('gestor'), debug.buscarUsuario);
+  router.get('/debug/alunos', exigirRole('gestor'), debug.listarAlunos);
 }
 
 module.exports = router;

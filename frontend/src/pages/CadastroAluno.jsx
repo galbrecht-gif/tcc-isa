@@ -94,10 +94,9 @@ export default function CadastroAluno() {
     
     setEnviando(true);
     try {
-      // Garantir que a senha é uma string
       const corpoRegistro = {
         ...dados,
-        senha: String(senha).trim(),
+        senha,
       };
       
       const { data } = await api.post('/auth/senha/aluno/cadastro', corpoRegistro);

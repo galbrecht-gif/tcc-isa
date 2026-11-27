@@ -30,7 +30,7 @@ export function agoraInputLocal(offsetMinutos = 0) {
 export const ROTULOS = {
   AGUARDANDO_RESPONSAVEL: 'Aguardando responsável',
   AGUARDANDO_GESTOR: 'Aguardando gestor',
-  AGUARDANDO_PORTARIA: 'Aguardando portaria',
+  AGUARDANDO_PORTARIA: 'Aguardando ciências',
   LIBERADO: 'Liberado',
   RECUSADO: 'Recusado',
   CANCELADO: 'Cancelado',

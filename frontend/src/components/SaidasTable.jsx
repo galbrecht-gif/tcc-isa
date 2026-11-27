@@ -4,8 +4,8 @@ import { fmtDataHora, ROTULOS } from '../utils/format';
 
 const STATUS = ['AGUARDANDO_RESPONSAVEL', 'AGUARDANDO_GESTOR', 'AGUARDANDO_PORTARIA', 'LIBERADO', 'RECUSADO', 'CANCELADO'];
 
-// Status consolidado do professor: ciente apenas apos a aprovacao do gestor.
-export const statusProfessor = (s) => (s.professor_ciente ? 'CIENTE' : s.gestor_status === 'APROVADO' ? 'AGUARDANDO_CIENCIA' : 'PENDENTE');
+export const solicitacaoAberta = (s) => ['AGUARDANDO_RESPONSAVEL', 'AGUARDANDO_GESTOR', 'AGUARDANDO_PORTARIA'].includes(s.status);
+export const statusProfessor = (s) => (s.professor_ciente ? 'CIENTE' : solicitacaoAberta(s) ? 'AGUARDANDO_CIENCIA' : 'PENDENTE');
 
 export default function SaidasTable({ saidas, mostrarAluno = true, consolidado = false, acoes }) {
   const turmas = [...new Map(saidas.filter((s) => s.turma_nome).map((s) => [s.turma_nome, s.turma_nome])).keys()];
@@ -28,6 +28,7 @@ export default function SaidasTable({ saidas, mostrarAluno = true, consolidado =
               {s.fluxo_menor ? <StatusBadge status={s.responsavel_status} prefixo="Responsável" /> : <span className="badge badge-cinza">Maior de idade</span>}
               <StatusBadge status={s.gestor_status} prefixo="Gestor" />
               <StatusBadge status={statusProfessor(s)} prefixo="Professor" />
+              <StatusBadge status={s.portaria_ciente ? 'CIENTE' : solicitacaoAberta(s) ? 'AGUARDANDO_CIENCIA' : 'PENDENTE'} prefixo="Portaria" />
             </div>
           ),
         }

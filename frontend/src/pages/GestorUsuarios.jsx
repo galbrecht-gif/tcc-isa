@@ -8,8 +8,7 @@ import DataTable from '../components/DataTable';
 import Modal, { ConfirmModal } from '../components/Modal';
 import { ROLES } from '../utils/format';
 
-const SENHA_TEMPORARIA_EQUIPE = 'Senai@123';
-const VAZIO = { nome: '', email: '', role: 'aluno', roleOriginal: null, senhaTemporaria: '', ativo: true, data_nascimento: '', turma_id: '', responsaveis: [], turma_ids: [] };
+const VAZIO = { nome: '', email: '', emailOriginal: null, role: 'aluno', roleOriginal: null, senhaTemporaria: '', ativo: true, data_nascimento: '', turma_id: '', responsaveis: [], turma_ids: [] };
 
 export default function GestorUsuarios() {
   const toast = useToast();
@@ -32,6 +31,7 @@ export default function GestorUsuarios() {
     setForm({
       ...VAZIO,
       ...u,
+      emailOriginal: u.email,
       roleOriginal: u.role,
       senhaTemporaria: '',
       data_nascimento: u.data_nascimento || '',
@@ -166,15 +166,7 @@ export default function GestorUsuarios() {
               Perfil
               <select
                 value={form.role}
-                onChange={(e) => {
-                  const role = e.target.value;
-                  const equipe = ['professor', 'gestor', 'portaria'].includes(role);
-                  setForm({
-                    ...form,
-                    role,
-                    senhaTemporaria: equipe && !form.senhaTemporaria ? SENHA_TEMPORARIA_EQUIPE : form.senhaTemporaria,
-                  });
-                }}
+                onChange={(e) => setForm({ ...form, role: e.target.value, senhaTemporaria: '' })}
                 disabled={form.id === user.id}
               >
                 {Object.entries(ROLES).map(([k, v]) => (
@@ -184,20 +176,13 @@ export default function GestorUsuarios() {
                 ))}
               </select>
               {!form.id && <small className="texto-suave">Responsáveis são criados ao vincular a um aluno.</small>}
-              {['professor', 'gestor', 'portaria'].includes(form.role) && (
-                <small className="texto-suave">
-                  {form.role === 'professor'
-                    ? 'Informe o e-mail do professor e use a senha temporária padrão Senai@123. Ele deverá criar uma senha pessoal no primeiro acesso.'
-                    : 'O e-mail deve estar autorizado para o perfil selecionado. Gestores também podem acessar a Portaria.'}
-                </small>
-              )}
             </label>
             <label className="check">
               <input type="checkbox" checked={form.ativo} onChange={(e) => setForm({ ...form, ativo: e.target.checked })} disabled={form.id === user.id} />
               Conta ativa
             </label>
 
-            {['professor', 'gestor', 'portaria'].includes(form.role) && (
+            {['aluno', 'professor', 'gestor', 'portaria'].includes(form.role) && (
               <label>
                 Senha temporária {form.id && '(deixe em branco para manter a senha atual)'}
                 <input
@@ -207,9 +192,9 @@ export default function GestorUsuarios() {
                   maxLength={128}
                   value={form.senhaTemporaria}
                   onChange={(e) => setForm({ ...form, senhaTemporaria: e.target.value })}
-                  required={!form.id || form.roleOriginal !== form.role}
+                  required={!form.id || form.roleOriginal !== form.role || form.email.trim().toLowerCase() !== form.emailOriginal}
                 />
-                <small className="texto-suave">Senha temporária padrão: Senai@123. O usuário deverá criar uma senha pessoal no primeiro acesso.</small>
+                <small className="texto-suave">Escolha uma senha temporária individual. Ao mudar o e-mail ou perfil, defina uma nova senha. O usuário deverá trocá-la no primeiro acesso.</small>
               </label>
             )}
 
@@ -255,7 +240,7 @@ export default function GestorUsuarios() {
                       <Plus size={14} /> Adicionar responsável
                     </button>
                   )}
-                  <small className="texto-suave">É possível vincular até 3 responsáveis por aluno.</small>
+                  <small className="texto-suave">Alunos menores precisam de um responsável; é possível vincular até 3.</small>
                 </fieldset>
               </>
             )}

@@ -3,15 +3,15 @@ const env = require('../config/env');
 const Usuario = require('../models/usuarioModel');
 const HttpError = require('../services/HttpError');
 const { asyncHandler } = require('./errorHandler');
-const { emailPermitidoParaPerfil, perfisPermitidos } = require('../config/equipePermitida');
+const { perfilPermitidoParaLogin, perfisPermitidos } = require('../config/equipePermitida');
 
 const COOKIE = 'token';
 
 const PERFIS = ['aluno', 'professor', 'gestor', 'portaria'];
 
 // E-mails autorizados para mais de um perfil de equipe podem alternar no login.
-function assinarToken(usuario, perfil) {
-  const payload = { sub: usuario.id };
+function assinarToken(usuario, perfil, origem = 'senha') {
+  const payload = { sub: usuario.id, versao: usuario.versao_sessao || 0, origem };
   if (PERFIS.includes(perfil)) payload.perfil = perfil;
   return jwt.sign(payload, env.jwtSecret, { expiresIn: '8h' });
 }
@@ -34,6 +34,11 @@ const autenticar = asyncHandler(async (req, res, next) => {
   }
   const usuario = await Usuario.buscarPorId(payload.sub);
   if (!usuario || !usuario.ativo) throw new HttpError(401, 'Conta inexistente ou desativada.');
+  if (payload.versao !== usuario.versao_sessao) throw new HttpError(401, 'Sessao invalida ou expirada.');
+  if (usuario.role === 'aluno' && perfisPermitidos(usuario.email).length && !usuario.senha_confiavel &&
+      payload.origem !== 'google' && !(env.demoMode && payload.origem === 'demo')) {
+    throw new HttpError(401, 'Confirme a conta pelo Google ou recupere a senha por e-mail.');
+  }
   if (
     usuario.deve_trocar_senha &&
     !(req.method === 'GET' && req.path === '/auth/me') &&
@@ -41,14 +46,8 @@ const autenticar = asyncHandler(async (req, res, next) => {
   ) {
     throw new HttpError(403, 'Troque sua senha temporaria antes de continuar.');
   }
-  const perfilOriginalPermitido =
-    usuario.role === 'aluno' || usuario.role === 'professor' || emailPermitidoParaPerfil(usuario.email, usuario.role);
-  if (!perfilOriginalPermitido) throw new HttpError(403, 'Acesso não autorizado para este perfil.');
-  const perfisEquipe = perfisPermitidos(usuario.email);
-  const perfilTokenPermitido =
-    PERFIS.includes(payload.perfil) &&
-    (payload.perfil === usuario.role ||
-      (perfisEquipe.includes(usuario.role) && emailPermitidoParaPerfil(usuario.email, payload.perfil)));
+  const perfilTokenPermitido = PERFIS.includes(payload.perfil) && perfilPermitidoParaLogin(usuario, payload.perfil);
+  req.authOrigem = payload.origem;
   req.user = perfilTokenPermitido ? { ...usuario, role: payload.perfil } : usuario;
   next();
 });

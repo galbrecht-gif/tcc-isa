@@ -2,7 +2,7 @@ const db = require('../config/database');
 const Usuario = require('../models/usuarioModel');
 const HttpError = require('../services/HttpError');
 const { hashSenha, validarSenha } = require('../services/passwordService');
-const { emailPermitidoParaPerfil } = require('../config/equipePermitida');
+const { calcularIdade, hojeSP } = require('../services/dateService');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -12,42 +12,43 @@ async function validar(body, idAtual) {
   const email = Usuario.normalizarEmail(body.email);
   const role = body.role;
   if (nome.length < 3 || nome.length > 150) throw new HttpError(400, 'Nome invalido.');
-  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'E-mail invalido.');
+  if (email.length > 190 || !EMAIL_RE.test(email)) throw new HttpError(400, 'E-mail invalido.');
   if (!Usuario.ROLES.includes(role)) throw new HttpError(400, 'Perfil invalido.');
 
   const dup = await Usuario.buscarPorEmail(email);
   if (dup && dup.id !== idAtual) throw new HttpError(409, 'Ja existe um usuario com este e-mail.');
 
-  const funcionario = ['professor', 'gestor', 'portaria'].includes(role);
-  if (funcionario && role !== 'professor' && !emailPermitidoParaPerfil(email, role)) {
-    throw new HttpError(400, 'Este e-mail não está autorizado para o perfil de equipe selecionado.');
-  }
+  const possuiLogin = ['aluno', 'professor', 'gestor', 'portaria'].includes(role);
   const atual = idAtual ? await Usuario.buscarPorId(idAtual) : null;
-  const exigeSenhaTemporaria = funcionario && (!atual || atual.role !== role);
+  const exigeSenhaTemporaria = possuiLogin && (!atual || atual.role !== role || Usuario.normalizarEmail(atual.email) !== email);
   const dados = { nome, email, role, ativo: body.ativo !== false };
-  if (funcionario && body.senhaTemporaria) {
+  if (possuiLogin && body.senhaTemporaria) {
     try {
       validarSenha(body.senhaTemporaria);
     } catch (err) {
       throw new HttpError(err.status, err.message);
     }
     dados.senhaHash = await hashSenha(body.senhaTemporaria);
+    dados.senhaConfiavel = true;
+    dados.deveTrocarSenha = true;
   } else if (exigeSenhaTemporaria) {
     throw new HttpError(400, 'Defina uma senha temporaria com pelo menos 8 caracteres.');
   } else if (body.senhaTemporaria) {
-    throw new HttpError(400, 'Senha temporaria so pode ser definida para Professor, Gestor ou Portaria.');
+    throw new HttpError(400, 'Responsaveis acessam o sistema pelo codigo de autorizacao.');
   }
   if (role === 'aluno') {
-    if (!DATA_RE.test(body.data_nascimento || '') || Number.isNaN(Date.parse(body.data_nascimento))) {
+    const nascimento = DATA_RE.test(body.data_nascimento || '') ? new Date(`${body.data_nascimento}T00:00:00.000Z`) : null;
+    if (!nascimento || Number.isNaN(nascimento.getTime()) || nascimento.toISOString().slice(0, 10) !== body.data_nascimento) {
       throw new HttpError(400, 'Data de nascimento invalida.');
     }
-    if (body.data_nascimento > new Date().toISOString().slice(0, 10)) throw new HttpError(400, 'Data de nascimento no futuro.');
+    if (body.data_nascimento > hojeSP()) throw new HttpError(400, 'Data de nascimento no futuro.');
     const turma = await db('turmas').where({ id: Number(body.turma_id) }).first();
     if (!turma) throw new HttpError(400, 'Turma invalida.');
     dados.data_nascimento = body.data_nascimento;
     dados.turma_id = turma.id;
     const resp = Array.isArray(body.responsaveis) ? body.responsaveis : [];
     if (resp.length > 3) throw new HttpError(400, 'O aluno pode ter no maximo 3 responsaveis.');
+    if (calcularIdade(body.data_nascimento) < 18 && !resp.length) throw new HttpError(400, 'Alunos menores de idade precisam de um responsavel.');
     const emails = new Set();
     dados.responsaveis = resp.map((r) => {
       const e = Usuario.normalizarEmail(r.email);
@@ -89,7 +90,7 @@ exports.atualizar = async (req, res) => {
   const antes = await Usuario.detalhar(id);
   if (!antes) throw new HttpError(404, 'Usuario nao encontrado.');
   const dados = await validar(req.body || {}, id);
-  if (id === req.user.id && (dados.role !== 'gestor' || !dados.ativo)) {
+  if (id === req.user.id && (dados.role !== antes.role || !dados.ativo)) {
     throw new HttpError(400, 'Voce nao pode alterar seu proprio perfil ou desativar a propria conta.');
   }
   await Usuario.atualizar(id, dados);
