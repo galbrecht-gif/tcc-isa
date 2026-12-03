@@ -246,8 +246,14 @@ test('fluxo saida antecipada - menor de idade (OTP, responsavel, gestor, profess
   const id = criada.json.id;
 
   const emails = await req('GET', '/api/demo/emails');
-  const codigo = /Codigo de verificacao: (\d{6})/.exec(emails.json[0].corpo)[1];
+  const codigoEmail = /Codigo de verificacao: (\d{6})/.exec(emails.json[0].corpo)[1];
+  assert.match(codigoEmail, /^\d{6}$/);
   assert.strictEqual(emails.json[0].destinatario, 'marisangela_batista@hotmail.com');
+  const reenviado = await req('POST', `/api/saidas/${id}/reenviar-otp`, { cookie: aluno });
+  assert.strictEqual(reenviado.status, 200);
+  assert.match(reenviado.json.codigo, /^\d{6}$/);
+  assert.strictEqual((await req('GET', '/api/demo/emails')).json.length, emails.json.length);
+  const codigo = reenviado.json.codigo;
   const otp = await db('otps_saida').where({ saida_id: id }).first();
   assert.ok(new Date(otp.expira_em).getTime() - Date.now() <= 60 * 1000);
   assert.ok(new Date(otp.expira_em).getTime() - Date.now() > 59 * 1000);

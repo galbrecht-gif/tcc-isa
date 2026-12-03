@@ -8,7 +8,7 @@ import useApi from '../components/useApi';
 import SaidasTable from '../components/SaidasTable';
 import EntradasTable from '../components/EntradasTable';
 import StatCards from '../components/StatCards';
-import { ConfirmModal } from '../components/Modal';
+import Modal, { ConfirmModal } from '../components/Modal';
 
 export default function AlunoSolicitacoes() {
   const toast = useToast();
@@ -16,6 +16,7 @@ export default function AlunoSolicitacoes() {
   const saidas = useApi('/saidas');
   const entradas = useApi('/entradas');
   const [cancelar, setCancelar] = useState(null);
+  const [codigoReenviado, setCodigoReenviado] = useState(null);
 
   const lista = saidas.data || [];
   const emAndamento = lista.filter((s) => ['AGUARDANDO_RESPONSAVEL', 'AGUARDANDO_GESTOR', 'AGUARDANDO_PORTARIA'].includes(s.status)).length;
@@ -23,8 +24,12 @@ export default function AlunoSolicitacoes() {
   const encerradas = lista.filter((s) => ['RECUSADO', 'CANCELADO'].includes(s.status)).length;
   const reenviar = async (s) => {
     try {
-      await api.post(`/saidas/${s.id}/reenviar-otp`);
-      toast.sucesso('Novo código enviado ao responsável.');
+      const { data } = await api.post(`/saidas/${s.id}/reenviar-otp`);
+      if (!/^\d{6}$/.test(data.codigo)) {
+        toast.erro('Não foi possível gerar um código válido. Tente novamente.');
+        return;
+      }
+      setCodigoReenviado(data.codigo);
     } catch (e) {
       toast.erro(mensagemErro(e));
     }
@@ -100,6 +105,22 @@ export default function AlunoSolicitacoes() {
           onConfirm={confirmarCancelar}
           onClose={() => setCancelar(null)}
         />
+      )}
+
+      {codigoReenviado && (
+        <Modal
+          titulo="Código gerado"
+          onClose={() => setCodigoReenviado(null)}
+          rodape={
+            <button className="btn btn-primario" onClick={() => setCodigoReenviado(null)}>
+              Fechar
+            </button>
+          }
+        >
+          <p>Mostre este código ao responsável para que ele possa autorizar a saída:</p>
+          <p className="codigo-reenviado" aria-live="polite">{codigoReenviado}</p>
+          <p className="texto-suave">O código não foi enviado por e-mail e é válido por 1 minuto.</p>
+        </Modal>
       )}
     </>
   );

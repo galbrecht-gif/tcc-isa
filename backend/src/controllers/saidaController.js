@@ -97,9 +97,8 @@ exports.reenviarOtp = async (req, res) => {
   if (!saida || saida.aluno_id !== req.user.id) throw new HttpError(404, 'Solicitacao nao encontrada.');
   if (saida.status !== 'AGUARDANDO_RESPONSAVEL') throw new HttpError(409, 'A solicitacao nao aguarda o responsavel.');
   const codigo = await otpService.gerar(saida.id);
-  await enviarOtpAosResponsaveis(saida, req.user, codigo);
   res.locals.audit = { acao: 'SAIDA_OTP_REENVIADO', depois: { id: saida.id } };
-  res.json({ ok: true });
+  res.json({ ok: true, codigo });
 };
 
 exports.cancelar = async (req, res) => {

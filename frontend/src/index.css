@@ -256,6 +256,7 @@ legend { font-weight: 700; padding: 0 6px; }
 .modal-topo h3 { margin: 0; }
 .modal-corpo { padding: 20px; overflow: auto; }
 .modal-rodape { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--cinza-borda); }
+.codigo-reenviado { margin: 20px 0; padding: 16px; border-radius: 10px; background: var(--cinza); color: var(--grafite); font-size: 2rem; font-weight: 700; letter-spacing: 0.3em; text-align: center; }
 
 /* Toasts */
 .toast-area { position: fixed; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 200; max-width: 380px; }
