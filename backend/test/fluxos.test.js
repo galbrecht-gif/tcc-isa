@@ -14,6 +14,13 @@ process.env.DEMO_MODE = 'true';
 process.env.NODE_ENV = 'test';
 process.env.GOOGLE_CLIENT_ID = 'test-client-id';
 process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+const emailsAcessoCompletoTeste = [
+  'aluno1@acesso.example.test',
+  'aluno2@acesso.example.test',
+  'aluno3@acesso.example.test',
+  'aluno4@acesso.example.test',
+];
+process.env.ACESSO_COMPLETO_EMAILS = emailsAcessoCompletoTeste.join(',');
 
 const db = require('../src/config/database');
 const app = require('../src/server');
@@ -21,6 +28,7 @@ const seed = require('../database/seed');
 const env = require('../src/config/env');
 const { calcularIdade, localParaISO } = require('../src/services/dateService');
 const { emailPermitidoParaPerfil, perfisPermitidos } = require('../src/config/equipePermitida');
+const migracaoTrocaSenhaPrimeiroAcesso = require('../database/migrations/20261203140000_forcar_troca_senha_primeiro_acesso');
 const otpService = require('../src/services/otpService');
 const criarGestorInicial = require('../scripts/criar-gestor-inicial');
 const definirSenhaEquipe = require('../scripts/definir-senha-equipe');
@@ -90,11 +98,42 @@ test('perfis de equipe aceitam somente e-mails explicitamente autorizados', () =
   assert.strictEqual(emailPermitidoParaPerfil('pessoa@sp.senai.br', 'gestor'), false);
   assert.strictEqual(emailPermitidoParaPerfil('pessoa@gmail.com', 'professor'), false);
   for (const email of [
+    ...emailsAcessoCompletoTeste,
     'g.albrecht@aluno.senai.br',
     'isabelly.d.rosa@aluno.senai.br',
     'leticia.m.cunha7@aluno.senai.br',
   ]) {
     assert.deepStrictEqual(perfisPermitidos(email), ['aluno', 'professor', 'gestor', 'portaria']);
+  }
+});
+
+test('migracao exige troca de senha no primeiro acesso das contas autorizadas existentes', async () => {
+  const knex = require('knex')({ client: 'better-sqlite3', connection: { filename: ':memory:' }, useNullAsDefault: true });
+  try {
+    await knex.schema.createTable('usuarios', (t) => {
+      t.increments('id');
+      t.string('email').notNullable();
+      t.boolean('deve_trocar_senha').notNullable().defaultTo(false);
+      t.integer('versao_sessao').notNullable().defaultTo(0);
+      t.string('atualizado_em');
+    });
+    for (const email of emailsAcessoCompletoTeste) {
+      await knex('usuarios').insert({ email, versao_sessao: 3 });
+    }
+    await knex('usuarios').insert({ email: 'outro@aluno.example.test', versao_sessao: 3 });
+
+    await migracaoTrocaSenhaPrimeiroAcesso.up(knex);
+
+    for (const email of emailsAcessoCompletoTeste) {
+      const usuario = await knex('usuarios').where({ email }).first();
+      assert.strictEqual(Boolean(usuario.deve_trocar_senha), true);
+      assert.strictEqual(usuario.versao_sessao, 4);
+    }
+    const outro = await knex('usuarios').where({ email: 'outro@aluno.example.test' }).first();
+    assert.strictEqual(Boolean(outro.deve_trocar_senha), false);
+    assert.strictEqual(outro.versao_sessao, 3);
+  } finally {
+    await knex.destroy();
   }
 });
 

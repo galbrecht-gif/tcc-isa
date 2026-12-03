@@ -16,6 +16,10 @@ const emailsAcessoCompleto = [
   'g.albrecht@aluno.senai.br',
   'isabelly.d.rosa@aluno.senai.br',
   'leticia.m.cunha7@aluno.senai.br',
+  ...(process.env.ACESSO_COMPLETO_EMAILS || '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
 ];
 
 const emailsPorPerfil = {
