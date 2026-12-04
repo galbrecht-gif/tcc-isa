@@ -95,7 +95,7 @@ export default function ResponsavelValidar() {
           </div>
         ) : !solicitacao ? (
           <form onSubmit={consultar} className="form">
-            <p className="texto-suave">Informe o protocolo e o código de 6 dígitos recebidos por e-mail (válido por 1 minuto).</p>
+            <p className="texto-suave">Informe o protocolo e o código de 6 dígitos recebidos por e-mail (válido por 15 minutos).</p>
             <label>
               Protocolo
               <input type="number" value={protocolo} onChange={(e) => setProtocolo(e.target.value)} required />

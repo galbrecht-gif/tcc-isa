@@ -32,7 +32,7 @@ Testes do backend (fluxos completos, banco temporário): `cd backend && npm test
 - **Redefinição em massa**: `npm run redefinir-senhas-existentes --prefix backend` substitui as senhas de todos os alunos, professores, gestores e usuários da portaria existentes, inclusive inativos, encerra as sessões e exige troca no próximo acesso. Responsáveis não são alterados; cadastros futuros continuam com senha individual. É necessário definir `SENHA_TEMPORARIA_TODOS` e `CONFIRMAR_REDEFINICAO_TODOS=SIM` no ambiente do comando. Execute uma única vez, somente após verificar o banco e ter backup. Uma senha compartilhada permite que qualquer pessoa que a conheça assuma outras contas, inclusive de gestor; prefira senhas individuais.
 - **Contas privilegiadas anteriores**: alunos com e-mail pré-autorizado e senha criada pelo cadastro público antigo devem entrar pelo Google com e-mail verificado ou recuperar a senha por código. A atualização encerra as sessões anteriores.
 - **Modo demo** (`DEMO_MODE=true`): botões de atalho no login; o aluno pode ser escolhido na lista (maior/menor calculado na hora). Desativado automaticamente com `NODE_ENV=production`.
-- **Responsável**: acessa `/responsavel/validar` com protocolo + código de 6 dígitos (1 minuto, uso único, 5 tentativas). Ao autorizar, pode registrar uma observação opcional sobre como o aluno sairá. Cada aluno pode ter até 3 responsáveis vinculados, que recebem o código por e-mail.
+- **Responsável**: acessa `/responsavel/validar` com protocolo + código de 6 dígitos (15 minutos, uso único, 5 tentativas). Ao autorizar, pode registrar uma observação opcional sobre como o aluno sairá. Cada aluno pode ter até 3 responsáveis vinculados, que recebem o código por e-mail.
 
 ## Solicitações de saída
 

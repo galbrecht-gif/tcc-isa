@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/database');
 const { agoraISO } = require('./dateService');
 
-const VALIDADE_MS = 60 * 1000;
+const VALIDADE_MS = 15 * 60 * 1000;
 const MAX_TENTATIVAS = 5;
 
 const hash = (codigo) => crypto.createHash('sha256').update(String(codigo)).digest('hex');

@@ -195,8 +195,8 @@ test('cadastro de aluno pelo Google confirma o e-mail e exige os dados escolares
   assert.strictEqual(Boolean(await db('usuarios').where({ email: 'outro@example.com' }).first()), false);
 });
 
-test('codigo OTP tem validade de um minuto', () => {
-  assert.strictEqual(otpService.VALIDADE_MS, 60 * 1000);
+test('codigo OTP tem validade de quinze minutos', () => {
+  assert.strictEqual(otpService.VALIDADE_MS, 15 * 60 * 1000);
 });
 
 test('rotas exigem autenticacao e respeitam perfil', async () => {
@@ -255,8 +255,8 @@ test('fluxo saida antecipada - menor de idade (OTP, responsavel, gestor, profess
   assert.strictEqual((await req('GET', '/api/demo/emails')).json.length, emails.json.length);
   const codigo = reenviado.json.codigo;
   const otp = await db('otps_saida').where({ saida_id: id }).first();
-  assert.ok(new Date(otp.expira_em).getTime() - Date.now() <= 60 * 1000);
-  assert.ok(new Date(otp.expira_em).getTime() - Date.now() > 59 * 1000);
+  assert.ok(new Date(otp.expira_em).getTime() - Date.now() <= 15 * 60 * 1000);
+  assert.ok(new Date(otp.expira_em).getTime() - Date.now() > 14 * 60 * 1000 + 59 * 1000);
 
   const errado = codigo === '000000' ? '111111' : '000000';
   assert.strictEqual((await req('POST', '/api/public/responsavel/decidir', { body: { protocolo: id, codigo: errado, decisao: 'AUTORIZO' } })).status, 400);

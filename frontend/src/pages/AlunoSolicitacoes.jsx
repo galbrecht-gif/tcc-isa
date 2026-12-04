@@ -119,7 +119,7 @@ export default function AlunoSolicitacoes() {
         >
           <p>Mostre este código ao responsável para que ele possa autorizar a saída:</p>
           <p className="codigo-reenviado" aria-live="polite">{codigoReenviado}</p>
-          <p className="texto-suave">O código não foi enviado por e-mail e é válido por 1 minuto.</p>
+          <p className="texto-suave">O código não foi enviado por e-mail e é válido por 15 minutos.</p>
         </Modal>
       )}
     </>

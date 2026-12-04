@@ -21,7 +21,7 @@ async function enviarOtpAosResponsaveis(saida, aluno, codigo) {
       assunto: `Autorizacao de saida antecipada - ${aluno.nome}`,
       corpo:
         `Ola, ${r.nome}.\n\n${aluno.nome} solicitou saida antecipada em ${formatarSP(saida.horario_previsto)}.\n` +
-        `Motivo: ${saida.motivo}\n\nProtocolo: ${saida.id}\nCodigo de verificacao: ${codigo} (valido por 1 minuto, uso unico)\n\n` +
+        `Motivo: ${saida.motivo}\n\nProtocolo: ${saida.id}\nCodigo de verificacao: ${codigo} (valido por 15 minutos, uso unico)\n\n` +
         `Acesse: ${env.frontendUrl}/responsavel/validar?protocolo=${saida.id}\n`,
     });
   }
